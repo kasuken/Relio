@@ -1,5 +1,7 @@
 # Relio
 
+![Relio: Keep the thread. A private memory for the people in your life.](assets/brand/relio/readme-banner.svg)
+
 Relio is a private relationship memory system. It helps you remember the important
 details about the people in your life: what you talked about, what matters to them,
 when to get back in touch, and what you learned from difficult moments.
