@@ -12,6 +12,7 @@ using Relio.Data.Administration;
 using Relio.Data.Billing;
 using Relio.Data.Encryption;
 using Relio.Data.Identity;
+using Relio.Data.Reminders;
 using Relio.Domain;
 
 namespace Relio.Data.Accounts;
@@ -115,6 +116,13 @@ public sealed class AccountDeletionService(
                 dbContext.InteractionParticipants.Where(item => item.OwnerId == ownerId),
                 id => new InteractionParticipant { Id = id, OwnerId = ownerId },
                 cancellationToken);
+            // Before People: RelatedPersonId is NO ACTION, so only an explicit delete ordered ahead
+            // of the people (the stubs carry both foreign keys) can remove these rows.
+            await RemoveOwnedRowsAsync(
+                dbContext,
+                dbContext.PersonLinks.Where(item => item.OwnerId == ownerId),
+                id => new PersonLink { Id = id, OwnerId = ownerId },
+                cancellationToken);
             await RemoveOwnedRowsAsync(
                 dbContext,
                 dbContext.ContactMethods.Where(item => item.OwnerId == ownerId),
@@ -170,6 +178,19 @@ public sealed class AccountDeletionService(
             {
                 // The user id is the foreign key EF needs to order this delete before the user's.
                 MarkDeleted(new UserSubscription { Id = subscription.Id, UserId = ownerId });
+            }
+
+            // The reminder delivery ledger is not an owned entity (ids and dates only), so erasure
+            // removes it explicitly; a claim that races this is rejected by the NO ACTION user key.
+            var deliveryIds = await dbContext.ReminderDeliveries
+                .AsNoTracking()
+                .Where(row => row.UserId == ownerId)
+                .Select(row => row.Id)
+                .ToListAsync(cancellationToken);
+            foreach (var deliveryId in deliveryIds)
+            {
+                // The user id is the foreign key EF needs to order this delete before the user's.
+                MarkDeleted(new ReminderDelivery { Id = deliveryId, UserId = ownerId });
             }
 
             await RemoveInvitationsAsync(ownerId, account.NormalizedEmail, cancellationToken);

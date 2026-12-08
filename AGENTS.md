@@ -919,7 +919,9 @@ Established by issue #22 under epic #21. The routes are pages, not dialogs: `/pe
   missing line would otherwise leave orphans that look fine). `PersonDeleteSqlServerTests` proves every
   foreign key to `People` is `ON DELETE CASCADE` on a real database. A table with two foreign keys to `People`
   cannot cascade both (SQL Server's multiple cascade paths): make one `NoAction` and delete those rows in
-  `RemoveDependentsAsync`. Account deletion (#59) deletes every owned table itself. Backups sit outside the
+  `RemoveDependentsAsync`. `PersonLink` (#129) is the worked example: `PersonId` cascades, `RelatedPersonId` is
+  `NoAction`, and both checklist tests carry an explicit allow-list for that one foreign key.
+  Account deletion (#59) deletes every owned table itself. Backups sit outside the
   app (#65). After a write changes or removes interactions, recalculate `Person.LastContactedOn` from the
   surviving interactions for every affected owner/person pair in the same tracked save; do not trust the
   denormalized value on a profile being merged or deleted. Two deletes racing from two tabs: the second
@@ -1113,6 +1115,55 @@ Established by issue #22 under epic #21. The routes are pages, not dialogs: `/pe
   tests prove both cases. Future person children (for example reminders and difficult moments) extend
   `MoveDependentsAsync`, both checklists, both SQL Server foreign-key tests and the E2E merge test.
 
+### Links between people (issue #129)
+
+- **What it is.** A `PersonLink` connects two of the owner's people with a `PersonLinkKind`. It is not the
+  per-person `RelationshipType` (#22, #25), which says what someone is *to the user*; a link says what two
+  people are *to each other*. The kinds are a fixed enum, stored by name with `CK_PersonLinks_Kind`:
+  symmetric Partner, FormerPartner, Sibling, Relative, Friend, Colleague, Neighbour, Other, and the
+  directional pairs Parent/Child, Grandparent/Grandchild, Manager/DirectReport
+  (`PersonLinkKinds.Reciprocal`). Not the user's relationship types because they have no reciprocal names,
+  and reusing them would add a third foreign key that removing a type (#25), usage counts and restore would
+  all have to handle. Custom kinds are a follow-up. A kind is readable metadata (ADR-0002), not encrypted;
+  there is no free text on a link.
+- **One row per pair.** `PersonId`, `RelatedPersonId`, `Kind` mean "RelatedPerson is Person's Kind".
+  `PersonLink.SetEnds(viewed, other, roleOfOther)` is the only way ends are written: it stores the lower
+  `Guid` (by .NET `Guid.CompareTo`) as `PersonId` and flips the kind to its reciprocal when it swaps, so the
+  same pair from either profile is the same row and the unique `(OwnerId, PersonId, RelatedPersonId)` index
+  (`PersonLinkConfiguration.PairIndexName`) forbids linking a pair twice. Never compare ids in SQL for this
+  (SQL Server orders uniqueidentifier differently). `RoleOfOther(viewed)` reads a row from either end.
+  `CK_PersonLinks_DistinctPeople` forbids a self link. The entity has no navigations.
+- **Two foreign keys to `People`.** `PersonId` cascades; `RelatedPersonId` is `NoAction` (multiple cascade
+  paths). So `PeopleService.RemoveDependentsAsync` deletes links with the person at **either** end, and
+  `AccountDeletionService` deletes `PersonLinks` before `People`. A link created at the other end in the
+  instant between a delete's or merge's load and save makes that save fail and roll back; nothing changes.
+- **Service.** `IPersonLinkService` (`PersonLinkService`, `AddDataService`): `ListForPersonAsync` (from the
+  viewed person's side, archived others included, names projected - never the encrypted fields),
+  `CreateAsync`, `UpdateAsync` (kind only, seen from `request.PersonId`, which must be an end) and
+  `DeleteAsync`. Input codes come from `PersonLinkRules` (`PersonLinkValidationException`); a missing or
+  foreign person on create is `ForeignEntityNotOwnedException(ForeignEntityNames.People)`, same message
+  either way; a missing or foreign link is `false`. New links need both people active
+  (`ArchivedPersonNotAllowed`); existing links to archived people stay listed and editable. A pair already
+  linked is `AlreadyLinked`, checked in code (InMemory has no unique index) with the index as the race
+  backstop (`SqlServerErrors.IsUniqueIndexViolation`; never log or attach that exception).
+- **Merge.** `MoveDependentsAsync` drops a link between primary and duplicate (it would be a self link), drops
+  the duplicate's link to someone the primary is already linked to (the primary's kind wins), and re-points
+  the rest with `SetEnds(primary, other, roleFromDuplicate)`.
+- **Portability.** `UserDataExportDocument.PersonLinks` (optional, so older version-1 files still read;
+  explicit `null` is invalid); restore re-normalizes ends after remapping ids; the freshness checks (service
+  and `HasOwnedContentSql`) include `PersonLinks`. vCard excludes links.
+- **UI.** The profile's `PersonConnections` section ("Connections", an `h2`) lists each link as role and a
+  `/people/{id}` link, with an Archived chip; `PersonLinkDialog` adds (a `MudAutocomplete` over
+  `IInteractionService.ListParticipantCandidatesAsync(Guid.Empty)` - active people only - minus the profile
+  and people already linked, filtered with `QuickLogPersonSearch`) or edits the kind ("What are they to
+  Anna?"). Remove asks (`ShowConfirmAsync`). Words in `PersonLinkText`/`PersonLinkFormMessages`. Archived
+  profiles show no Add button. Snackbars, titles and logs never carry a name.
+- **Tests.** `PersonLinkTests`/`PersonLinkRulesTests` (pure), `PersonLinkServiceTests` and
+  `PersonLinkServiceOwnershipTests` (InMemory), `PersonLinkSqlServerTests` (isolation, constraints, index,
+  race, `NoAction`), the delete/merge checklist and SQL foreign-key tests, the portability and erasure
+  coverage tests, the profile lane test, `PersonConnectionsTests`/`PersonLinkDialogTests` (bUnit), and E2E
+  `PersonLinksTests`, `PersonMergeTests` and `SqlServerPageLoadTests`.
+
 ### Importing people (issue #29)
 
 `/people/import` (`Components/Pages/ImportPeople.razor`, interactive like every people page) imports people from
@@ -1247,13 +1298,18 @@ a vCard or CSV file. Entry points: an outlined **Import** button next to **Add a
 
 Established by epic #36 (issues #37, #38, #39, #40, #41). Follows the user-scoped data pattern and calendar-date rules.
 
-- **Entity & Storage**: `Reminder` (`Relio.Domain.Reminder`, inherits `OwnedEntity`, foreign key `PersonId` to `People` with `OnDelete(Cascade)`). Tracks `Title`, `DueDate` (`date`), `Frequency` (string), `CustomIntervalMonths`, `SnoozedUntilDate` (`date`), `IsCompleted`, `CompletedAtUtc` (audit timestamp), and `LastDeliveredDate` (`date`, ensures idempotent exact-once delivery). Indexes on `(OwnerId, PersonId)` and `(OwnerId, IsCompleted, DueDate)`.
+- **Entity & Storage**: `Reminder` (`Relio.Domain.Reminder`, inherits `OwnedEntity`, foreign key `PersonId` to `People` with `OnDelete(Cascade)`). Tracks `Title`, `DueDate` (`date`), `Frequency` (string), `CustomIntervalMonths`, `SnoozedUntilDate` (`date`), `IsCompleted`, `CompletedAtUtc` (audit timestamp), and `LastDeliveredDate` (`date`, the user day the current occurrence was claimed for delivery; a reminder is re-delivered only when `SnoozedUntilDate ?? DueDate` moves past it). Indexes on `(OwnerId, PersonId)` and `(OwnerId, IsCompleted, DueDate)`.
 - **Delete and Merge checklists**: `Reminder` is integrated into `PeopleService.RemoveDependentsAsync` and `PersonMergeService.MoveDependentsAsync` (reassigns `PersonId`), tested by `PersonDeleteChecklistTests`, `PersonMergeChecklistTests`, `PersonDeleteSqlServerTests`, and `PersonMergeSqlServerTests`. `Person` columns `StayInTouchCadenceDays`, `BirthdayReminderDisabled`, and `BirthdayReminderLeadDays` are integrated into `PersonMergeRules.Combine`.
 - **Recurrence & Snooze**: `ReminderRecurrence.CalculateNextDueDate` advances completed recurring reminders based on `Frequency` and `CustomIntervalMonths`. One-off reminders simply mark completed (`IsCompleted = true`). Snoozing sets `SnoozedUntilDate`.
 - **Birthday Reminders**: Derived dynamically from `Person.Birthday` via `BirthdayReminderCalculator.Calculate` using `UserCalendar.NextOccurrence` (observing Feb 28 in non-leap years for Feb 29 birthdays). Supports global enable/disable (`UserProfile.BirthdayRemindersEnabled`), default lead days (`UserProfile.DefaultBirthdayLeadDays`), and per-person overrides (`Person.BirthdayReminderDisabled`, `Person.BirthdayReminderLeadDays`).
 - **Stay-in-Touch Cadence**: Optional per-person cadence in days (`Person.StayInTouchCadenceDays`). When elapsed days since `LastContactedOn ?? ToUserDate(CreatedAtUtc)` exceeds the cadence, the person is surfaced in "Reach out" on the Dashboard and Reminders page. "Mark contacted" updates `Person.LastContactedOn` to reset the cadence.
 - **Email Delivery & Privacy Invariant**: `IReminderEmailSender` abstraction with `SmtpReminderEmailSender` (when `Email:Provider == Smtp`) and `NullReminderEmailSender` (no-op logger when unconfigured). User notification preferences at `/settings/reminders` (`ReminderEmailDelivery`: `None`, `Immediate`, `DailyDigest`). Unsubscribe links use cryptographically secure URL-safe tokens via `/unsubscribe?token=...`. **Email bodies strictly contain only person name, reminder title, and due date — NEVER notes, difficult moments, or sensitive details** (GDPR compliance).
-- **Background Scheduler**: `ReminderSchedulerBackgroundService` periodically runs `IReminderSchedulerRunner.RunDueRemindersJobAsync`. Evaluates user time zones to determine local `today`. Queries due reminders and birthdays via indexed queries, dispatches emails according to preferences, and stamps `LastDeliveredDate = userToday` atomically, guaranteeing exact-once delivery across app restarts and multi-instance deployments. All time-sensitive logic uses injected `TimeProvider`.
+- **Delivery ledger and scheduler (#121)**: `ReminderSchedulerBackgroundService` periodically runs `IReminderSchedulerRunner.RunDueRemindersJobAsync` (`Relio.Data.Reminders.ReminderSchedulerRunner`), which evaluates each user's time zone for local `today` and uses only the injected `TimeProvider`.
+  - **One email per occurrence.** A reminder's occurrence is `(Reminder, reminder id, SnoozedUntilDate ?? DueDate)`: snoozing to a new date, editing the date or completing a recurring reminder starts a new occurrence, and an overdue reminder is **not** re-sent every day. A birthday's occurrence is `(Birthday, person id, BirthdayReminderDto.BirthdayDate)` (Feb 29 is observed on Feb 28 in non-leap years), sent once anywhere in its lead-days window `[ReminderDate, BirthdayDate]`, so a missed first day or switching email on mid-window still delivers it. Birthdays use `BirthdayReminderCalculator` with the profile and per-person preferences and exclude archived people. The delivery channel (immediate or digest) is not part of the key.
+  - **Claim before send, at most once.** `ReminderDelivery` (table `ReminderDeliveries`, `Relio.Data/Reminders`) is delivery infrastructure like `UserSubscription`: **not** `IOwnedEntity`, keyed by `UserId` (NO ACTION foreign key to `AspNetUsers`), ids and dates only, no foreign key to people or reminders, so it is not a person child (no delete or merge checklist entry; a deleted person's birthday row lingers until the purge). The unique index `IX_ReminderDeliveries_DeliveryKey` over `(UserId, Kind, SourceId, OccurrenceDate)` is the authority. Per owner: (1) one save inserts a `Pending` row per occurrence and stamps `Reminder.LastDeliveredDate`; a competing worker's save loses on the unique index (the claim rolls back as a whole) and it sends nothing for that owner; (2) send; (3) one finalize save, with `CancellationToken.None`, marks sent rows `Sent` and **releases** (deletes the row, restores the stamp) those whose send threw, so the next run retries them. A crash, or a failed finalize save, after the claim leaves claimed rows that are never re-sent: one lost email is accepted over a duplicate. Cancellation releases only the unattempted items; the one in flight stays claimed. Reminders stamped by the previous scheduler are not re-sent after upgrade (a candidate needs `LastDeliveredDate` null or before its effective due date).
+  - **Privacy.** The runner projects only ids, first and last names, titles and dates: it never loads a `Person`'s narratives, notes, interactions or difficult moments. A birthday email is the person's name, the fixed title `ReminderEmailContent.BirthdayTitle` and the occurrence date, with no age or birth year. Logs carry owner ids, counts and exception type names only; never log `ex.Message` (SQL and SMTP messages quote keys and addresses).
+  - **Retention and erasure.** Each run first deletes (tracked, a batch of `PurgeBatchSize`) rows claimed more than `DeliveryRetentionDays` (14) ago whose occurrence is also past. Account erasure deletes the owner's rows in the same save; export never includes them and restore never creates them.
+  - **Tests.** InMemory ignores the unique index, so races are proven only on SQL Server in `ReminderDeliverySqlServerTests` (one isolated migrated database per test, because the runner sweeps every owner); failure windows are in `ReminderSchedulerFailureTests`, calendar and birthday rules in `ReminderSchedulerBirthdayTests`.
 
 ## Dashboard, onboarding and quick log
 
@@ -1347,7 +1403,8 @@ billing UI, webhooks refused, no provider request. Every feature must keep worki
   `UserDataPortabilityService`. **Every new code path that makes a person active** (adds, restores,
   imports, un-archives) calls `EnsureRoomForActivePeopleAsync` before mutating and lets
   `PlanLimitReachedException` reach the page, which shows `PlanText.LimitRefused` / `PlanLimitNotice`.
-  A downgrade never deletes or hides anything.
+  A downgrade never deletes or hides anything. Links between people (#129) never make a person active, so
+  `PersonLinkService` does not take `PlanLimits`.
 - **Erasure** cancels the customer's Relio subscriptions at the provider before deleting anything
   (`AccountDeletionStatus.BillingCancellationFailed` deletes nothing) and removes the subscription row
   in the same save.
@@ -1418,8 +1475,8 @@ or an actual SignalR circuit.
 ## Privacy and trust
 
 Epic #54 follows `docs/adr/adr-0002-privacy-and-sensitive-data-boundaries.md`. It defines
-engineering boundaries, not legal approval. Difficult moments are not modeled yet: their future
-implementation must extend every privacy checklist rather than treating an absent entity as covered.
+engineering boundaries, not legal approval. Difficult moments are modeled (epic #42) and are covered by
+every privacy checklist below, like notes; any new sensitive entity must extend them all.
 
 - **Encryption is at the EF boundary.** `Person.HowWeMet`, `Person.Details`, `Note.Text`,
   `Interaction.Description`, `Reminder.Title`, Identity token values and `UserProfile.UnsubscribeToken`
@@ -1451,18 +1508,32 @@ implementation must extend every privacy checklist rather than treating an absen
   the deletion outcome. Backups remain an operator responsibility.
   See `docs/security/account-erasure.md`.
 - **New owned entities extend all lifecycle surfaces together**: SQL isolation inventory, export,
-  restore, account erasure, owner-to-Identity relationship, and person delete/merge when applicable.
+  restore, account erasure, owner-to-Identity relationship, the restore drill canary
+  (`RestoreDrillCanary`), and person delete/merge when applicable.
   Administrative privileges never bypass ownership. SQL tests create real synthetic Identity
   owners explicitly; never lazily recreate an owner or swallow a stale-write foreign-key failure.
   SQL tests that exercise global account counts, foreign key-ring material, corruption or backfill
   need isolated migrated databases, not the shared owner-scoped fixture. InMemory snapshots apply
   converters to entire rows even for projections: prove metadata-only erasure and raw encryption
   behavior against SQL Server, not by switching models or throwing converters on InMemory.
+  Per-user infrastructure rows that are not `IOwnedEntity` (`UserSubscription`, `ReminderDelivery`)
+  still need a `NO ACTION` foreign key to `AspNetUsers` and an explicit erasure step plus test,
+  because the coverage tests only enumerate `IOwnedEntity`.
 - **Hosted product metrics are optional and off by default.** `ProductActivity` stores only one
   bounded cohort summary per owner, no names, content, request addresses, IPs or event streams.
   Activity collection uses the database lane and a collection/purge gate; retention expires after
   90 days. Administrator reports are aggregates, not per-user drill-downs. Export includes the
   owner's summary; restore excludes it. See `docs/security/product-metrics.md`.
+- **Operational signals use stable EventIds** (`Relio.Web.Diagnostics.RelioOperationalEvents`, 9001-9099,
+  never renumbered): unhandled HTTP 9001, circuit 9002, reminder job 9003, metrics retention 9004, backup
+  9005 (reserved, #119). A new job or boundary failure adds an event there and logs only
+  `ExceptionTypeOf(exception)`, never the exception object or its message. Blazor Server framework
+  categories stay suppressed; `CircuitFailureSignalLoggerProvider` is the only provider allowed to observe
+  them (Error and above, through one provider-specific rule in `PrivacyLoggingBuilderExtensions`) and it
+  re-emits the exception type name, the framework event name and a circuit hash only - never call the
+  formatter or read exception text there. Alerts: `infra/modules/monitoring.bicep`, deployed only when
+  `alertEmailAddress` is set. Everything works with hosted product metrics off. See
+  `docs/operations/monitoring.md`.
 - **Framework logging also carries private data.** Keep the code-enforced privacy filters,
   named account-endpoint rate limits, nonce-based script CSP and no-store responses intact.
   Never log raw database or parser exceptions containing submitted values. Rate-limit partitions
@@ -1472,6 +1543,49 @@ implementation must extend every privacy checklist rather than treating an absen
   documents, explicit review attestations and a configured canonical origin are required before
   enabling them. The source-code link remains available on hosted and self-hosted instances.
   See `docs/security/policy-hosting.md`.
+
+## Hosted deployments
+
+Production goes through `.github/workflows/release.yml` (the shared release workflow; the app migrates
+on startup; infrastructure is applied by hand from `infra/main.bicep`). Staging goes through
+`.github/workflows/staging.yml` and `infra/staging.bicep`, in its own resource group with its own
+secrets; the operator guide is `docs/operations/staging.md`.
+
+- A new parameter in `infra/main.bicep` or a shared module needs a decision in `infra/staging.bicep`
+  (module parameters keep today's production values as their defaults).
+- Regenerate the committed ARM JSON (`infra/main.json`, `infra/modules/*.json`) with the same Bicep
+  version that wrote it, not a newer one; production what-if must stay a no-op.
+- Never commit a secret, key material or a filled parameters file. Staging secrets live in the GitHub
+  `staging` environment; `infra/staging.bicepparam` reads them from environment variables.
+- Hosted features (billing, analytics) stay off in staging unless the pull request says why.
+- `/health/ready` means "database reachable and no pending migrations" (`PendingMigrationsHealthCheck`).
+- Pin every GitHub Action by full commit SHA, give each job least-privilege `permissions`, and pass
+  untrusted values to `run:` scripts through `env:`, never `${{ }}`.
+
+## Backups and restore
+
+Established by issue #119 (REL-005); runbook in `docs/operations/backup-restore.md`.
+
+- `docker-compose.yml` has opt-in `backup` and `restore` profiles (image built from `deploy/backup`).
+  Their settings never use the `:?` form: Compose interpolates inactive profiles too, so a required
+  variable would break `docker compose up` for everyone. The scripts validate their own settings.
+- Backups are `age` public-key archives made outside SQL Server (works on every edition): a database
+  set and a separate key-material set, each with a secret-free `manifest.json`, published only when
+  complete. Retention: database 14 days, keys 90 days, the newest 3 are never pruned. The private
+  identity and `RELIO_DP_PASSWORD` are never on the backup host and never in a backup.
+- `.github/workflows/restore-drill.yml` (driven by `deploy/restore-drill/drill.sh`) is the evidence
+  for REL-005. Any change to protected columns, migrations, the Data Protection configuration,
+  `docker-compose.yml` or the backup scripts must keep it green. Its data phases are the
+  `RestoreDrill` tests in `Relio.Data.IntegrationTests`; they are phase-gated (skipped unless
+  `RELIO_RESTORE_DRILL_PHASE` is set) and assertions must never print values.
+- A new protected column also needs a value in `RestoreDrillCanary` and a check in
+  `RestoreDrillData.VerifyCanaryAsync`, next to `SensitiveFieldBackfillService`'s lists.
+  `RestoreDrillKeyRing` mirrors `AddRelioDataProtection`; keep them in sync.
+- Shell scripts are LF-only (`.gitattributes`) and shellcheck-clean (`shellcheck -x`). Never commit
+  key material, backups, identities or passwords (`.gitignore` blocks `*.age`, `*.agekey`, `*.bak`, `*.pfx`).
+- After editing Bicep, regenerate `infra/main.json` with `az bicep build --file infra/main.bicep`.
+  The hosted retention values (7 days point-in-time, `P4W` long-term) must match the runbook and
+  `hosted-backup-check.yml`.
 
 ## Required validation
 
@@ -1484,6 +1598,11 @@ dotnet test Relio.slnx --configuration Release --no-build
 dotnet list Relio.slnx package --vulnerable --include-transitive
 git diff --check
 ```
+
+On Linux or in CI, when touching backups, compose or Bicep, also run
+`shellcheck -x` on the scripts listed in `ci.yml`,
+`docker compose --profile backup --profile restore config --quiet` and
+`az bicep build --file infra/main.bicep`.
 
 Once the data layer exists, also run
 `dotnet ef migrations has-pending-model-changes --project Relio.Data --startup-project Relio.Web --no-build --configuration Release`.

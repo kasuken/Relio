@@ -1,5 +1,7 @@
 # Relio
 
+![Relio: Keep the thread. A private memory for the people in your life.](assets/brand/relio/readme-banner.svg)
+
 Relio is a private relationship memory system. It helps you remember the important
 details about the people in your life: what you talked about, what matters to them,
 when to get back in touch, and what you learned from difficult moments.
@@ -64,7 +66,9 @@ docker compose up -d
 ```
 
 Open `http://localhost:8080`. The first account you register becomes the instance Administrator.
-See the complete [Self-Hosting Guide](docs/self-hosting.md) for reverse proxy setup, configuration reference, backup procedures, and upgrade instructions.
+See the complete [Self-Hosting Guide](docs/self-hosting.md) for reverse proxy setup, configuration reference, backup procedures, and upgrade instructions. Automated encrypted backups and the tested restore
+procedure are in [Backups and restore](docs/operations/backup-restore.md). Operators of the hosted service: see
+[staging deployment](docs/operations/staging.md).
 
 ### Manual Setup
 

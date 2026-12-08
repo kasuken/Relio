@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest: it now resolves to Ubuntu 26.04, which Playwright 1.56 cannot install Chromium on.
+    runs-on: ubuntu-24.04
 
     services:
       sqlserver:
@@ -111,3 +112,46 @@ jobs:
 
       - name: Build Docker image
         run: docker build -t relio:ci-test .
+
+      - name: Validate Docker Compose backup and restore profiles
+        run: MSSQL_SA_PASSWORD=TestPass123! RELIO_DP_PASSWORD=TestCertPass123! docker compose --profile backup --profile restore config --quiet
+
+      # Backup, restore and restore-drill scripts (REL-005). shellcheck is preinstalled on
+      # ubuntu-latest runners.
+      - name: Lint backup and restore scripts
+        run: shellcheck -x deploy/backup/entrypoint.sh deploy/backup/lib.sh deploy/backup/relio-backup deploy/backup/relio-restore deploy/restore-drill/drill.sh
+
+      - name: Build backup image
+        run: docker build -t relio-backup:ci-test deploy/backup
+
+  # Compiles the infrastructure templates and the staging deployment script so a broken change
+  # fails here rather than on the first staging run. No Azure login, no deployment.
+  infra:
+    name: Validate infrastructure
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Build Bicep templates
+        run: |
+          for file in infra/main.bicep infra/staging.bicep infra/github-deployment-identity.bicep; do
+            az bicep build --file "$file" --stdout > /dev/null
+          done
+
+      - name: Lint Bicep templates
+        run: |
+          for file in infra/main.bicep infra/staging.bicep infra/github-deployment-identity.bicep; do
+            az bicep lint --file "$file"
+          done
+
+      # The parameters file reads its secrets from the environment; these are placeholders.
+      - name: Build staging parameters
+        env:
+          RELIO_SQL_ADMIN_PASSWORD: ci-placeholder
+          RELIO_DP_CERT_PASSWORD: ci-placeholder
+        run: az bicep build-params --file infra/staging.bicepparam --stdout > /dev/null
+
+      - name: Check deployment script syntax
+        run: bash -n .github/scripts/verify-deployment.sh

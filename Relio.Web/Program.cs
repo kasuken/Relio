@@ -10,11 +10,13 @@ using Relio.Application.Security;
 using Relio.Data;
 using Relio.Data.Administration;
 using Relio.Data.DependencyInjection;
+using Relio.Data.Health;
 using Relio.Data.Seeding;
 using Relio.Web.Background;
 using Relio.Web.Components;
 using Relio.Web.Components.Account;
 using Relio.Web.Configuration;
+using Relio.Web.Diagnostics;
 using Relio.Web.Endpoints;
 using Relio.Web.Email;
 using Relio.Web.Encryption;
@@ -30,10 +32,13 @@ using IdentityServiceCollectionExtensions = Relio.Web.Identity.ServiceCollection
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddRelioPrivacyLoggingFilters();
+// Sanitized circuit-failure signal; see docs/operations/monitoring.md.
+builder.Logging.AddRelioCircuitFailureSignal();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
+builder.Services.AddRelioForwardedHeaders(builder.Configuration);
 builder.Services.AddRelioAuthenticationRateLimiting(builder.Configuration);
 builder.Services.AddHsts(options =>
 {
@@ -104,12 +109,17 @@ builder.Services.AddRelioBilling(builder.Configuration);
 
 // "live" answers whether the process is up; "ready" also covers the database so load
 // balancers and the shared release workflow (which smoke-tests /health/ready) know when
-// Relio can actually serve requests.
+// Relio can actually serve requests: the database is reachable and every migration is applied
+// (startup migrations run before the app listens, so a pending one means a failed upgrade).
 builder.Services.AddHealthChecks()
-    .AddDbContextCheck<RelioDbContext>("database", tags: ["ready"]);
+    .AddDbContextCheck<RelioDbContext>("database", tags: ["ready"])
+    .AddCheck<PendingMigrationsHealthCheck>("migrations", tags: ["ready"]);
 
 var app = builder.Build();
 
+// Issue #160: first, so the rate limiter and HTTPS redirection see the real client address and scheme
+// behind a reverse proxy. A no-op unless Security:ForwardedHeaders:Enabled is true.
+app.UseRelioForwardedHeaders();
 app.UseRelioSecurityHeaders();
 
 if (!app.Environment.IsDevelopment())
@@ -120,9 +130,9 @@ if (!app.Environment.IsDevelopment())
         CreateScopeForErrors = true,
         SuppressDiagnosticsCallback = exceptionContext =>
         {
-            app.Logger.LogError(
-                "HTTP request failed with exception type {ExceptionType}.",
-                exceptionContext.Exception.GetType().Name);
+            RelioOperationalEvents.UnhandledHttpFailure(
+                app.Logger,
+                RelioOperationalEvents.ExceptionTypeOf(exceptionContext.Exception));
             return true;
         },
     });
