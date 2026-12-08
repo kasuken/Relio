@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.40.2.10011",
-      "templateHash": "5577544596979070933"
+      "templateHash": "11151670311587569547"
     }
   },
   "parameters": {
@@ -43,6 +43,61 @@
     "sqlAdminLogin": {
       "type": "string",
       "defaultValue": "relioadmin"
+    },
+    "billingProvider": {
+      "type": "string",
+      "defaultValue": "None",
+      "allowedValues": [
+        "None",
+        "Stripe"
+      ],
+      "metadata": {
+        "description": "Hosted billing: None (no plans or limits) or Stripe. See docs/security/billing.md before switching."
+      }
+    },
+    "stripeProMonthlyPriceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe price id of Relio Pro billed monthly. Required when billingProvider is Stripe."
+      }
+    },
+    "stripeProYearlyPriceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Stripe price id of Relio Pro billed yearly. Required when billingProvider is Stripe."
+      }
+    },
+    "alertEmailAddress": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Operator email for failure alerts (docs/operations/monitoring.md). Empty disables alerting."
+      }
+    },
+    "sqlBackupRetentionDays": {
+      "type": "int",
+      "defaultValue": 7,
+      "minValue": 1,
+      "maxValue": 7,
+      "metadata": {
+        "description": "Azure SQL point-in-time restore window in days (Basic tier maximum is 7)."
+      }
+    },
+    "sqlLongTermWeeklyRetention": {
+      "type": "string",
+      "defaultValue": "P4W",
+      "metadata": {
+        "description": "Azure SQL weekly long-term retention as an ISO 8601 duration (PT0S = none)."
+      }
+    },
+    "keyVaultEnablePurgeProtection": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Irreversible once true: protect the Key Vault (and the data protection certificate password in it) from purge. Off by default."
+      }
     }
   },
   "variables": {
@@ -243,6 +298,12 @@
           },
           "sqlAdminPassword": {
             "value": "[parameters('sqlAdminPassword')]"
+          },
+          "backupRetentionDays": {
+            "value": "[parameters('sqlBackupRetentionDays')]"
+          },
+          "longTermWeeklyRetention": {
+            "value": "[parameters('sqlLongTermWeeklyRetention')]"
           }
         },
         "template": {
@@ -252,7 +313,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.40.2.10011",
-              "templateHash": "7230701194358239936"
+              "templateHash": "18300354231653814499"
             }
           },
           "parameters": {
@@ -273,6 +334,36 @@
             },
             "sqlAdminPassword": {
               "type": "securestring"
+            },
+            "backupRetentionDays": {
+              "type": "int",
+              "defaultValue": 7,
+              "minValue": 1,
+              "maxValue": 7,
+              "metadata": {
+                "description": "Point-in-time restore window in days. The Basic tier allows 1 to 7, and 7 is the maximum."
+              }
+            },
+            "longTermWeeklyRetention": {
+              "type": "string",
+              "defaultValue": "P4W",
+              "metadata": {
+                "description": "How long weekly long-term retention copies are kept, as an ISO 8601 duration (P4W = 4 weeks, PT0S = none)."
+              }
+            },
+            "longTermMonthlyRetention": {
+              "type": "string",
+              "defaultValue": "PT0S",
+              "metadata": {
+                "description": "How long monthly long-term retention copies are kept (PT0S = none)."
+              }
+            },
+            "longTermYearlyRetention": {
+              "type": "string",
+              "defaultValue": "PT0S",
+              "metadata": {
+                "description": "How long yearly long-term retention copies are kept (PT0S = none)."
+              }
             }
           },
           "resources": [
@@ -317,6 +408,42 @@
               "dependsOn": [
                 "[resourceId('Microsoft.Sql/servers', parameters('sqlServerName'))]"
               ]
+            },
+            {
+              "type": "Microsoft.Sql/servers/databases/backupShortTermRetentionPolicies",
+              "apiVersion": "2025-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('sqlServerName'), parameters('sqlDatabaseName'), 'default')]",
+              "properties": {
+                "retentionDays": "[parameters('backupRetentionDays')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Sql/servers/databases', parameters('sqlServerName'), parameters('sqlDatabaseName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Sql/servers/databases/backupLongTermRetentionPolicies",
+              "apiVersion": "2025-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('sqlServerName'), parameters('sqlDatabaseName'), 'default')]",
+              "properties": {
+                "weeklyRetention": "[parameters('longTermWeeklyRetention')]",
+                "monthlyRetention": "[parameters('longTermMonthlyRetention')]",
+                "yearlyRetention": "[parameters('longTermYearlyRetention')]",
+                "weekOfYear": 1
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Sql/servers/databases', parameters('sqlServerName'), parameters('sqlDatabaseName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Sql/servers/databases/transparentDataEncryption",
+              "apiVersion": "2025-01-01",
+              "name": "[format('{0}/{1}/{2}', parameters('sqlServerName'), parameters('sqlDatabaseName'), 'current')]",
+              "properties": {
+                "state": "Enabled"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Sql/servers/databases', parameters('sqlServerName'), parameters('sqlDatabaseName'))]"
+              ]
             }
           ],
           "outputs": {
@@ -335,6 +462,14 @@
             "databaseId": {
               "type": "string",
               "value": "[resourceId('Microsoft.Sql/servers/databases', parameters('sqlServerName'), parameters('sqlDatabaseName'))]"
+            },
+            "backupRetentionDays": {
+              "type": "int",
+              "value": "[reference(resourceId('Microsoft.Sql/servers/databases/backupShortTermRetentionPolicies', parameters('sqlServerName'), parameters('sqlDatabaseName'), 'default'), '2025-01-01').retentionDays]"
+            },
+            "longTermWeeklyRetention": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Sql/servers/databases/backupLongTermRetentionPolicies', parameters('sqlServerName'), parameters('sqlDatabaseName'), 'default'), '2025-01-01').weeklyRetention]"
             }
           }
         }
@@ -377,6 +512,9 @@
           },
           "dpCertPassword": {
             "value": "[parameters('dpCertPassword')]"
+          },
+          "enablePurgeProtection": {
+            "value": "[parameters('keyVaultEnablePurgeProtection')]"
           }
         },
         "template": {
@@ -386,7 +524,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.40.2.10011",
-              "templateHash": "7052389928266087744"
+              "templateHash": "9138499599338510859"
             }
           },
           "parameters": {
@@ -413,6 +551,13 @@
             },
             "dpCertPassword": {
               "type": "securestring"
+            },
+            "enablePurgeProtection": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "Irreversible once true. Protects dp-cert-password (the data protection certificate password) from being purged during the soft-delete window. Recommended for production; off by default so nothing changes until the owner decides."
+              }
             }
           },
           "variables": {
@@ -434,6 +579,7 @@
                 "enableRbacAuthorization": true,
                 "enableSoftDelete": true,
                 "softDeleteRetentionInDays": 7,
+                "enablePurgeProtection": "[if(parameters('enablePurgeProtection'), true(), null())]",
                 "networkAcls": {
                   "defaultAction": "Allow",
                   "bypass": "AzureServices"
@@ -519,6 +665,18 @@
           },
           "logAnalyticsWorkspaceId": {
             "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'logAnalytics'), '2025-04-01').outputs.workspaceId.value]"
+          },
+          "billingProvider": {
+            "value": "[parameters('billingProvider')]"
+          },
+          "stripeProMonthlyPriceId": {
+            "value": "[parameters('stripeProMonthlyPriceId')]"
+          },
+          "stripeProYearlyPriceId": {
+            "value": "[parameters('stripeProYearlyPriceId')]"
+          },
+          "buildDuringDeployment": {
+            "value": false
           }
         },
         "template": {
@@ -528,7 +686,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.40.2.10011",
-              "templateHash": "4137276724298488507"
+              "templateHash": "8838074093716557293"
             }
           },
           "parameters": {
@@ -549,11 +707,85 @@
             },
             "logAnalyticsWorkspaceId": {
               "type": "string"
+            },
+            "billingProvider": {
+              "type": "string",
+              "defaultValue": "None",
+              "allowedValues": [
+                "None",
+                "Stripe"
+              ],
+              "metadata": {
+                "description": "Hosted billing. Stripe needs the two Key Vault secrets stripe-api-key and stripe-webhook-signing-secret and both price ids (see docs/security/billing.md); None turns plans and limits off."
+              }
+            },
+            "stripeProMonthlyPriceId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Stripe price id of Relio Pro billed monthly ($2 / month). Required when billingProvider is Stripe."
+              }
+            },
+            "stripeProYearlyPriceId": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Stripe price id of Relio Pro billed yearly ($12 / year). Required when billingProvider is Stripe."
+              }
+            },
+            "publicOrigin": {
+              "type": "string",
+              "defaultValue": "https://www.relio.club",
+              "metadata": {
+                "description": "Public origin of the site, used for canonical URLs and the Stripe return URLs."
+              }
+            },
+            "aspnetcoreEnvironment": {
+              "type": "string",
+              "defaultValue": "Production",
+              "allowedValues": [
+                "Production",
+                "Staging"
+              ],
+              "metadata": {
+                "description": "ASPNETCORE_ENVIRONMENT. Staging turns on noindex headers and robots.txt (the app gates indexing on Production)."
+              }
+            },
+            "registrationMode": {
+              "type": "string",
+              "defaultValue": "Open",
+              "allowedValues": [
+                "Open",
+                "InviteOnly",
+                "Closed"
+              ],
+              "metadata": {
+                "description": "Registration:Mode. The first account is always allowed and becomes the administrator, whatever the mode."
+              }
+            },
+            "dataProtectionApplicationName": {
+              "type": "string",
+              "defaultValue": "Relio",
+              "metadata": {
+                "description": "Data Protection application name, so one environment never shares a key purpose with another."
+              }
+            },
+            "buildDuringDeployment": {
+              "type": "bool",
+              "defaultValue": true,
+              "metadata": {
+                "description": "true: Kudu/Oryx builds Relio.Web from source on deploy (how production was first deployed). false: the deployed zip is already `dotnet publish` output (the release and staging workflows) and the app starts with `dotnet Relio.Web.dll`."
+              }
             }
           },
           "variables": {
             "sqlConnectionStringReference": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=sql-connection-string)', parameters('keyVaultName'))]",
-            "dataProtectionCertificatePasswordReference": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=dp-cert-password)', parameters('keyVaultName'))]"
+            "dataProtectionCertificatePasswordReference": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=dp-cert-password)', parameters('keyVaultName'))]",
+            "stripeApiKeyReference": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=stripe-api-key)', parameters('keyVaultName'))]",
+            "stripeWebhookSigningSecretReference": "[format('@Microsoft.KeyVault(VaultName={0};SecretName=stripe-webhook-signing-secret)', parameters('keyVaultName'))]",
+            "planPageUrl": "[format('{0}/Account/Manage/Plan', parameters('publicOrigin'))]",
+            "buildAppSettings": "[if(parameters('buildDuringDeployment'), createArray(createObject('name', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'value', 'true'), createObject('name', 'ENABLE_ORYX_BUILD', 'value', 'true'), createObject('name', 'ORYX_DISABLE_COMPRESSION', 'value', 'true'), createObject('name', 'PROJECT', 'value', 'Relio.Web/Relio.Web.csproj')), createArray(createObject('name', 'SCM_DO_BUILD_DURING_DEPLOYMENT', 'value', 'false')))]",
+            "billingAppSettings": "[if(equals(parameters('billingProvider'), 'Stripe'), createArray(createObject('name', 'Billing__ApiKey', 'value', variables('stripeApiKeyReference')), createObject('name', 'Billing__WebhookSigningSecret', 'value', variables('stripeWebhookSigningSecretReference')), createObject('name', 'Billing__ProMonthlyPriceId', 'value', parameters('stripeProMonthlyPriceId')), createObject('name', 'Billing__ProYearlyPriceId', 'value', parameters('stripeProYearlyPriceId')), createObject('name', 'Billing__CheckoutSuccessUrl', 'value', variables('planPageUrl')), createObject('name', 'Billing__CheckoutCancelUrl', 'value', variables('planPageUrl')), createObject('name', 'Billing__PortalReturnUrl', 'value', variables('planPageUrl'))), createArray())]"
           },
           "resources": [
             {
@@ -578,84 +810,8 @@
                   "minTlsVersion": "1.2",
                   "ftpsState": "Disabled",
                   "http20Enabled": true,
-                  "appSettings": [
-                    {
-                      "name": "ConnectionStrings__Relio",
-                      "value": "[variables('sqlConnectionStringReference')]"
-                    },
-                    {
-                      "name": "Database__ApplyMigrationsOnStartup",
-                      "value": "true"
-                    },
-                    {
-                      "name": "DataProtection__ApplicationName",
-                      "value": "Relio"
-                    },
-                    {
-                      "name": "DataProtection__KeyRingPath",
-                      "value": "/home/relio/keys"
-                    },
-                    {
-                      "name": "DataProtection__ProtectionMode",
-                      "value": "Certificate"
-                    },
-                    {
-                      "name": "DataProtection__Certificate__Path",
-                      "value": "/home/relio/certificate.pfx"
-                    },
-                    {
-                      "name": "DataProtection__Certificate__Password",
-                      "value": "[variables('dataProtectionCertificatePasswordReference')]"
-                    },
-                    {
-                      "name": "DataProtection__AutoGenerateIfMissing",
-                      "value": "true"
-                    },
-                    {
-                      "name": "Registration__Mode",
-                      "value": "Open"
-                    },
-                    {
-                      "name": "Email__Provider",
-                      "value": "None"
-                    },
-                    {
-                      "name": "Billing__Provider",
-                      "value": "None"
-                    },
-                    {
-                      "name": "DemoData__Enabled",
-                      "value": "false"
-                    },
-                    {
-                      "name": "ASPNETCORE_ENVIRONMENT",
-                      "value": "Production"
-                    },
-                    {
-                      "name": "SCM_DO_BUILD_DURING_DEPLOYMENT",
-                      "value": "true"
-                    },
-                    {
-                      "name": "ENABLE_ORYX_BUILD",
-                      "value": "true"
-                    },
-                    {
-                      "name": "ORYX_DISABLE_COMPRESSION",
-                      "value": "true"
-                    },
-                    {
-                      "name": "PROJECT",
-                      "value": "Relio.Web/Relio.Web.csproj"
-                    },
-                    {
-                      "name": "WEBSITES_CONTAINER_START_TIME_LIMIT",
-                      "value": "1800"
-                    },
-                    {
-                      "name": "Seo__PublicOrigin",
-                      "value": "https://www.relio.club"
-                    }
-                  ]
+                  "appCommandLine": "[if(parameters('buildDuringDeployment'), null(), 'dotnet Relio.Web.dll')]",
+                  "appSettings": "[concat(createArray(createObject('name', 'ConnectionStrings__Relio', 'value', variables('sqlConnectionStringReference')), createObject('name', 'Database__ApplyMigrationsOnStartup', 'value', 'true'), createObject('name', 'DataProtection__ApplicationName', 'value', parameters('dataProtectionApplicationName')), createObject('name', 'DataProtection__KeyRingPath', 'value', '/home/relio/keys'), createObject('name', 'DataProtection__ProtectionMode', 'value', 'Certificate'), createObject('name', 'DataProtection__Certificate__Path', 'value', '/home/relio/certificate.pfx'), createObject('name', 'DataProtection__Certificate__Password', 'value', variables('dataProtectionCertificatePasswordReference')), createObject('name', 'DataProtection__AutoGenerateIfMissing', 'value', 'true'), createObject('name', 'Registration__Mode', 'value', parameters('registrationMode')), createObject('name', 'Email__Provider', 'value', 'None'), createObject('name', 'Billing__Provider', 'value', parameters('billingProvider')), createObject('name', 'DemoData__Enabled', 'value', 'false'), createObject('name', 'Logging__Console__FormatterName', 'value', 'json'), createObject('name', 'Security__ForwardedHeaders__Enabled', 'value', 'true'), createObject('name', 'ASPNETCORE_ENVIRONMENT', 'value', parameters('aspnetcoreEnvironment'))), variables('buildAppSettings'), createArray(createObject('name', 'WEBSITES_CONTAINER_START_TIME_LIMIT', 'value', '1800'), createObject('name', 'Seo__PublicOrigin', 'value', parameters('publicOrigin'))), variables('billingAppSettings'))]"
                 }
               }
             },
@@ -718,6 +874,10 @@
             "principalId": {
               "type": "string",
               "value": "[reference(resourceId('Microsoft.Web/sites', parameters('appServiceName')), '2026-08-01', 'full').identity.principalId]"
+            },
+            "defaultHostName": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.Web/sites', parameters('appServiceName')), '2026-08-01').defaultHostName]"
             }
           }
         }
@@ -725,6 +885,148 @@
       "dependsOn": [
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'appServicePlan')]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'keyVault')]",
+        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'logAnalytics')]",
+        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "monitoring",
+      "resourceGroup": "[variables('resourceGroupName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "tags": {
+            "value": "[variables('tags')]"
+          },
+          "logAnalyticsWorkspaceId": {
+            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'logAnalytics'), '2025-04-01').outputs.workspaceId.value]"
+          },
+          "alertEmailAddress": {
+            "value": "[parameters('alertEmailAddress')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.40.2.10011",
+              "templateHash": "17884103130659051181"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "tags": {
+              "type": "object"
+            },
+            "logAnalyticsWorkspaceId": {
+              "type": "string"
+            },
+            "alertEmailAddress": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Operator email for Relio failure alerts. Empty (default) deploys no action group and no alert rule."
+              }
+            }
+          },
+          "variables": {
+            "alertsEnabled": "[not(empty(parameters('alertEmailAddress')))]",
+            "failureQuery": "let relioEvents = datatable(EventId:int, EventName:string) [\r\n    9001, 'RelioUnhandledHttpFailure',\r\n    9002, 'RelioCircuitFailure',\r\n    9003, 'RelioReminderJobFailure',\r\n    9004, 'RelioProductMetricsRetentionFailure',\r\n    9005, 'RelioBackupFailure'\r\n];\r\nAppServiceConsoleLogs\r\n| where ResultDescription contains '\"EventId\":90'\r\n| extend entry = parse_json(ResultDescription)\r\n| extend EventId = toint(entry.EventId), ExceptionType = tostring(entry.State.ExceptionType)\r\n| join kind=inner relioEvents on EventId\r\n| project TimeGenerated, EventName, ExceptionType\r\n"
+          },
+          "resources": [
+            {
+              "condition": "[variables('alertsEnabled')]",
+              "type": "Microsoft.Insights/actionGroups",
+              "apiVersion": "2023-01-01",
+              "name": "ag-relio-operations",
+              "location": "global",
+              "tags": "[parameters('tags')]",
+              "properties": {
+                "groupShortName": "relio-ops",
+                "enabled": true,
+                "emailReceivers": [
+                  {
+                    "name": "operator",
+                    "emailAddress": "[parameters('alertEmailAddress')]",
+                    "useCommonAlertSchema": true
+                  }
+                ]
+              }
+            },
+            {
+              "condition": "[variables('alertsEnabled')]",
+              "type": "Microsoft.Insights/scheduledQueryRules",
+              "apiVersion": "2023-12-01",
+              "name": "alert-relio-operational-failures",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('tags')]",
+              "kind": "LogAlert",
+              "properties": {
+                "displayName": "Relio operational failures",
+                "description": "Unhandled HTTP errors, interactive circuit failures, background job and backup failures (event ids 9001-9005). See docs/operations/monitoring.md.",
+                "severity": 2,
+                "enabled": true,
+                "scopes": [
+                  "[parameters('logAnalyticsWorkspaceId')]"
+                ],
+                "evaluationFrequency": "PT5M",
+                "windowSize": "PT15M",
+                "autoMitigate": true,
+                "criteria": {
+                  "allOf": [
+                    {
+                      "query": "[variables('failureQuery')]",
+                      "timeAggregation": "Count",
+                      "operator": "GreaterThan",
+                      "threshold": 0,
+                      "dimensions": [
+                        {
+                          "name": "EventName",
+                          "operator": "Include",
+                          "values": [
+                            "*"
+                          ]
+                        }
+                      ],
+                      "failingPeriods": {
+                        "numberOfEvaluationPeriods": 1,
+                        "minFailingPeriodsToAlert": 1
+                      }
+                    }
+                  ]
+                },
+                "actions": {
+                  "actionGroups": [
+                    "[resourceId('Microsoft.Insights/actionGroups', 'ag-relio-operations')]"
+                  ]
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Insights/actionGroups', 'ag-relio-operations')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "actionGroupId": {
+              "type": "string",
+              "value": "[if(variables('alertsEnabled'), resourceId('Microsoft.Insights/actionGroups', 'ag-relio-operations'), '')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'logAnalytics')]",
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]"
       ]
@@ -808,7 +1110,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.40.2.10011",
-              "templateHash": "11077442722079934038"
+              "templateHash": "18109025059202569512"
             }
           },
           "parameters": {
@@ -816,7 +1118,10 @@
               "type": "string"
             },
             "deployerObjectId": {
-              "type": "string"
+              "type": "string",
+              "metadata": {
+                "description": "Object id of a person who may manage Key Vault secrets. Leave empty to grant nobody (staging does when no operator id is configured)."
+              }
             },
             "appPrincipalId": {
               "type": "string"
@@ -828,6 +1133,7 @@
           },
           "resources": [
             {
+              "condition": "[not(empty(parameters('deployerObjectId')))]",
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
@@ -879,6 +1185,14 @@
     "sqlDatabaseName": {
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'sql'), '2025-04-01').outputs.databaseName.value]"
+    },
+    "sqlBackupRetentionDays": {
+      "type": "int",
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'sql'), '2025-04-01').outputs.backupRetentionDays.value]"
+    },
+    "sqlLongTermWeeklyRetention": {
+      "type": "string",
+      "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', 'sql'), '2025-04-01').outputs.longTermWeeklyRetention.value]"
     },
     "keyVaultName": {
       "type": "string",

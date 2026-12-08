@@ -1,5 +1,7 @@
 # Relio
 
+![Relio: Keep the thread. A private memory for the people in your life.](assets/brand/relio/readme-banner.svg)
+
 Relio is a private relationship memory system. It helps you remember the important
 details about the people in your life: what you talked about, what matters to them,
 when to get back in touch, and what you learned from difficult moments.
@@ -33,8 +35,10 @@ after your relationships, available as a hosted service or self-hosted.
 `/`, `/features`, `/pricing` and `/changelog` are anonymous, statically rendered pages in the same
 web app. The relationship workspace is protected at `/dashboard`. Marketing entry points follow
 the instance's registration rules; account forms still perform full posts and registration
-captures the browser time zone. `/pricing` is hosting information, not a payment integration:
-billing remains unimplemented and off by default.
+captures the browser time zone. `/pricing` shows the hosted plans (Free for up to 25 active people;
+Relio Pro for $2 a month or $12 a year) only when Stripe billing is configured; billing is off by
+default, and a self-hosted instance has no plans and no limits. See
+[docs/security/billing.md](docs/security/billing.md) to set it up.
 
 Set `Seo:PublicOrigin` (or `Seo__PublicOrigin`) to your deployment's HTTPS origin for canonical
 and social URLs. Without it, metadata uses `https://localhost`; request Host headers are never
@@ -62,7 +66,9 @@ docker compose up -d
 ```
 
 Open `http://localhost:8080`. The first account you register becomes the instance Administrator.
-See the complete [Self-Hosting Guide](docs/self-hosting.md) for reverse proxy setup, configuration reference, backup procedures, and upgrade instructions.
+See the complete [Self-Hosting Guide](docs/self-hosting.md) for reverse proxy setup, configuration reference, backup procedures, and upgrade instructions. Automated encrypted backups and the tested restore
+procedure are in [Backups and restore](docs/operations/backup-restore.md). Operators of the hosted service: see
+[staging deployment](docs/operations/staging.md).
 
 ### Manual Setup
 

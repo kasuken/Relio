@@ -7,6 +7,7 @@ using Relio.Application.Portability;
 using Relio.Application.Reminders;
 using Relio.Application.Security;
 using Relio.Application.Time;
+using Relio.Data.Billing;
 using Relio.Data.People;
 using Relio.Data.Reminders;
 using Relio.Domain;
@@ -17,7 +18,8 @@ namespace Relio.Data.Portability;
 public sealed class UserDataPortabilityService(
     RelioDbContext dbContext,
     ICurrentUser currentUser,
-    TimeProvider timeProvider) : IUserDataPortabilityService
+    TimeProvider timeProvider,
+    PlanLimits? planLimits = null) : IUserDataPortabilityService
 {
     /// <inheritdoc />
     public async Task<UserDataExportDocument> ExportAsync(CancellationToken cancellationToken = default)
@@ -115,6 +117,18 @@ public sealed class UserDataPortabilityService(
                 .Where(item => item.OwnerId == ownerId && personIds.Contains(item.PersonId))
                 .OrderBy(item => item.OccurredOn)
                 .ThenBy(item => item.CreatedAtUtc)
+                .ThenBy(item => item.Id)
+                .ToListAsync(cancellationToken);
+
+        var personLinks = personIds.Length == 0
+            ? new List<PersonLink>()
+            : await dbContext.PersonLinks
+                .AsNoTracking()
+                .Where(item => item.OwnerId == ownerId
+                    && personIds.Contains(item.PersonId)
+                    && personIds.Contains(item.RelatedPersonId))
+                .OrderBy(item => item.PersonId)
+                .ThenBy(item => item.RelatedPersonId)
                 .ThenBy(item => item.Id)
                 .ToListAsync(cancellationToken);
 
@@ -239,6 +253,15 @@ public sealed class UserDataPortabilityService(
                 Status = item.Status,
                 ResolvedOn = item.ResolvedOn,
                 RecurrenceOfId = item.RecurrenceOfId,
+                CreatedAtUtc = AsUtc(item.CreatedAtUtc),
+                UpdatedAtUtc = AsUtc(item.UpdatedAtUtc),
+            }).ToArray(),
+            PersonLinks = personLinks.Select(item => new PersonLinkSnapshot
+            {
+                Id = item.Id,
+                PersonId = item.PersonId,
+                RelatedPersonId = item.RelatedPersonId,
+                Kind = item.Kind,
                 CreatedAtUtc = AsUtc(item.CreatedAtUtc),
                 UpdatedAtUtc = AsUtc(item.UpdatedAtUtc),
             }).ToArray(),
@@ -387,6 +410,12 @@ public sealed class UserDataPortabilityService(
                     .AnyAsync(item => item.OwnerId == ownerId, cancellationToken);
             }
 
+            if (!profileExists)
+            {
+                profileExists = await dbContext.PersonLinks.AsNoTracking()
+                    .AnyAsync(item => item.OwnerId == ownerId, cancellationToken);
+            }
+
             if (profileExists)
             {
                 throw new UserDataPortabilityException([UserDataPortabilityError.DestinationNotFresh]);
@@ -409,6 +438,15 @@ public sealed class UserDataPortabilityService(
             {
                 throw new UserDataPortabilityException([UserDataPortabilityError.DestinationNotFresh]);
             }
+
+            // The destination is fresh, so the document's active people are all the account will
+            // have: on a hosted free plan they must fit its limit (subscribe first, then restore).
+            await (planLimits ?? PlanLimits.Unlimited).EnsureRoomForActivePeopleAsync(
+                dbContext,
+                ownerId,
+                document.People.Count(person => !person.IsArchived),
+                nowUtc.UtcDateTime,
+                cancellationToken);
 
             var auditMappings = new List<ImportedAuditMapping>();
             void PreserveAudit(IOwnedEntity entity, DateTime createdAtUtc, DateTime updatedAtUtc) =>
@@ -537,6 +575,18 @@ public sealed class UserDataPortabilityService(
                     dbContext.InteractionParticipants.Add(participant);
                     PreserveAudit(participant, sourceParticipant.CreatedAtUtc, sourceParticipant.UpdatedAtUtc);
                 }
+            }
+
+            foreach (var sourceLink in document.PersonLinks)
+            {
+                // The ids are new, so the ends are re-normalized (and the kind flipped when they swap).
+                var link = new PersonLink { OwnerId = ownerId };
+                link.SetEnds(
+                    peopleBySourceId[sourceLink.PersonId].Id,
+                    peopleBySourceId[sourceLink.RelatedPersonId].Id,
+                    sourceLink.Kind);
+                dbContext.PersonLinks.Add(link);
+                PreserveAudit(link, sourceLink.CreatedAtUtc, sourceLink.UpdatedAtUtc);
             }
 
             foreach (var sourceNote in document.Notes)

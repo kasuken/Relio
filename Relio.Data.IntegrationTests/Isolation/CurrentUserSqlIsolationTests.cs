@@ -94,6 +94,21 @@ public sealed class CurrentUserSqlIsolationTests(SqlServerDatabaseFixture fixtur
         await RequiresUserAsync(() => notes.DeleteAsync(id));
         await RequiresUserAsync(() => notes.SetPinnedAsync(id, true));
 
+        var links = new PersonLinkService(db, user);
+        await RequiresUserAsync(() => links.ListForPersonAsync(id));
+        await RequiresUserAsync(() => links.CreateAsync(new CreatePersonLinkRequest
+        {
+            PersonId = id,
+            RelatedPersonId = Guid.NewGuid(),
+            Kind = PersonLinkKind.Friend,
+        }));
+        await RequiresUserAsync(() => links.UpdateAsync(id, new UpdatePersonLinkRequest
+        {
+            PersonId = id,
+            Kind = PersonLinkKind.Friend,
+        }));
+        await RequiresUserAsync(() => links.DeleteAsync(id));
+
         var timeline = new PersonTimelineService(db, user);
         await RequiresUserAsync(() => timeline.GetPageAsync(id));
 
@@ -134,6 +149,13 @@ public sealed class CurrentUserSqlIsolationTests(SqlServerDatabaseFixture fixtur
         await RequiresUserAsync(() => timeZones.SetTimeZoneAsync("UTC"));
         await RequiresUserAsync(() => timeZones.IsDueTodayAsync(today));
         await RequiresUserAsync(() => timeZones.IsOverdueAsync(today));
+
+        var subscriptions = new Relio.Data.Billing.SubscriptionService(
+            db, user, new Relio.Application.Billing.NullBillingProvider(), harness.Clock);
+        await RequiresUserAsync(() => subscriptions.GetSummaryAsync());
+        await RequiresUserAsync(() => subscriptions.StartCheckoutAsync(Relio.Application.Billing.BillingInterval.Yearly));
+        await RequiresUserAsync(() => subscriptions.OpenPortalAsync());
+        await RequiresUserAsync(() => subscriptions.ConfirmCheckoutAsync("cs_test_synthetic"));
 
         var profile = new UserProfileService(db, user);
         await RequiresUserAsync(() => profile.GetDisplayNameAsync());

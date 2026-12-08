@@ -5,6 +5,7 @@ using Relio.Application.Paging;
 using Relio.Application.People;
 using Relio.Application.Security;
 using Relio.Application.Time;
+using Relio.Data.Billing;
 using Relio.Data.Configurations;
 using Relio.Domain;
 
@@ -45,7 +46,11 @@ namespace Relio.Data.People;
 /// token, so a save from a stale tab replaces what is there, apart from the stale-id check above.
 /// </para>
 /// </remarks>
-public sealed class PeopleService(RelioDbContext dbContext, ICurrentUser currentUser, TimeProvider timeProvider) : IPeopleService
+public sealed class PeopleService(
+    RelioDbContext dbContext,
+    ICurrentUser currentUser,
+    TimeProvider timeProvider,
+    PlanLimits? planLimits = null) : IPeopleService
 {
     /// <inheritdoc />
     public async Task<Person?> GetAsync(Guid personId, CancellationToken cancellationToken = default)
@@ -305,6 +310,10 @@ public sealed class PeopleService(RelioDbContext dbContext, ICurrentUser current
                 throw new ForeignEntityNotOwnedException(ForeignEntityNames.ContactMethods);
             }
 
+            // A new person is active, so it counts towards the plan's limit (hosted billing only).
+            await (planLimits ?? PlanLimits.Unlimited).EnsureRoomForActivePeopleAsync(
+                dbContext, ownerId, 1, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+
             // The person and its contact methods are built by PersonEntityBuilder, shared with the import.
             var person = PersonEntityBuilder.NewPerson(ownerId, request);
 
@@ -456,6 +465,10 @@ public sealed class PeopleService(RelioDbContext dbContext, ICurrentUser current
 
             if (person.IsArchived)
             {
+                // Restoring makes the person active again, so it counts towards the plan's limit.
+                await (planLimits ?? PlanLimits.Unlimited).EnsureRoomForActivePeopleAsync(
+                    dbContext, ownerId, 1, timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+
                 person.IsArchived = false;
                 person.ArchivedAtUtc = null;
                 await dbContext.SaveChangesAsync(cancellationToken);
@@ -527,7 +540,8 @@ public sealed class PeopleService(RelioDbContext dbContext, ICurrentUser current
     /// <item><description>[x] Interactions (#31) and their participants (#35): remove this person's participant rows; delete an interaction only when no other participant remains.</description></item>
     /// <item><description>[x] Notes (#32): remove notes filtered by <c>OwnerId</c> and <c>PersonId</c>.</description></item>
     /// <item><description>[x] Reminders (#37, #38): removed below. The cadence (#41) is a column on <c>Person</c>.</description></item>
-    /// <item><description>[ ] Difficult moments (#43). Their status (#44) is a column.</description></item>
+    /// <item><description>[x] Difficult moments (#43): removed below. Their status (#44) is a column.</description></item>
+    /// <item><description>[x] Person links (#129): both directions. The <c>RelatedPersonId</c> foreign key is <c>NoAction</c>, so this line is the only delete for a link where the person is the related end.</description></item>
     /// </list>
     /// A table with two foreign keys to <c>People</c> cannot cascade both on SQL Server (multiple cascade
     /// paths): make one <c>NoAction</c> and delete those rows here. Account deletion (#59) deletes every
@@ -592,6 +606,12 @@ public sealed class PeopleService(RelioDbContext dbContext, ICurrentUser current
             moment.RecurrenceOfId = null;
         }
         dbContext.DifficultMoments.RemoveRange(moments);
+
+        // A link is shared by its two people: it goes from both profiles, the other person stays.
+        var links = await dbContext.PersonLinks
+            .Where(l => l.OwnerId == ownerId && (l.PersonId == person.Id || l.RelatedPersonId == person.Id))
+            .ToListAsync(cancellationToken);
+        dbContext.PersonLinks.RemoveRange(links);
     }
 
     /// <summary>

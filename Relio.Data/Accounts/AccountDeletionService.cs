@@ -6,10 +6,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Relio.Application.Accounts;
 using Relio.Application.Administration;
+using Relio.Application.Billing;
 using Relio.Application.Security;
 using Relio.Data.Administration;
+using Relio.Data.Billing;
 using Relio.Data.Encryption;
 using Relio.Data.Identity;
+using Relio.Data.Reminders;
 using Relio.Domain;
 
 namespace Relio.Data.Accounts;
@@ -19,7 +22,8 @@ public sealed class AccountDeletionService(
     RelioDbContext dbContext,
     ICurrentUser currentUser,
     IPasswordHasher<RelioUser> passwordHasher,
-    ILogger<AccountDeletionService> logger) : IAccountDeletionService
+    ILogger<AccountDeletionService> logger,
+    IBillingProvider? billingProvider = null) : IAccountDeletionService
 {
     /// <inheritdoc />
     public async Task<AccountDeletionResult> DeleteAsync(
@@ -74,6 +78,26 @@ public sealed class AccountDeletionService(
                 return new AccountDeletionResult(AccountDeletionStatus.LastActiveAdministrator);
             }
 
+            // Billing is cancelled before any row is removed, because the subscription row holds the
+            // only link to the provider's customer: deleting first would leave a subscription that
+            // keeps charging and can no longer be traced to anyone. If the save below then fails, the
+            // account survives on the free plan, which is the safe direction. With billing turned off
+            // there is no provider to call; the operator cancels any leftover subscription themselves.
+            var subscription = await dbContext.UserSubscriptions
+                .AsNoTracking()
+                .Where(row => row.UserId == ownerId)
+                .Select(row => new { row.Id, row.BillingProviderCustomerId })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (subscription?.BillingProviderCustomerId is { Length: > 0 } customerId
+                && billingProvider is { IsEnabled: true })
+            {
+                var cancellation = await billingProvider.CancelSubscriptionsAsync(customerId, cancellationToken);
+                if (!cancellation.Succeeded)
+                {
+                    return new AccountDeletionResult(AccountDeletionStatus.BillingCancellationFailed);
+                }
+            }
+
             var personIds = await dbContext.People
                 .AsNoTracking()
                 .Where(person => person.OwnerId == ownerId)
@@ -91,6 +115,13 @@ public sealed class AccountDeletionService(
                 dbContext,
                 dbContext.InteractionParticipants.Where(item => item.OwnerId == ownerId),
                 id => new InteractionParticipant { Id = id, OwnerId = ownerId },
+                cancellationToken);
+            // Before People: RelatedPersonId is NO ACTION, so only an explicit delete ordered ahead
+            // of the people (the stubs carry both foreign keys) can remove these rows.
+            await RemoveOwnedRowsAsync(
+                dbContext,
+                dbContext.PersonLinks.Where(item => item.OwnerId == ownerId),
+                id => new PersonLink { Id = id, OwnerId = ownerId },
                 cancellationToken);
             await RemoveOwnedRowsAsync(
                 dbContext,
@@ -142,6 +173,25 @@ public sealed class AccountDeletionService(
                 dbContext.Set<ProductActivity>().Where(item => item.OwnerId == ownerId),
                 id => new ProductActivity { Id = id, OwnerId = ownerId },
                 cancellationToken);
+
+            if (subscription is not null)
+            {
+                // The user id is the foreign key EF needs to order this delete before the user's.
+                MarkDeleted(new UserSubscription { Id = subscription.Id, UserId = ownerId });
+            }
+
+            // The reminder delivery ledger is not an owned entity (ids and dates only), so erasure
+            // removes it explicitly; a claim that races this is rejected by the NO ACTION user key.
+            var deliveryIds = await dbContext.ReminderDeliveries
+                .AsNoTracking()
+                .Where(row => row.UserId == ownerId)
+                .Select(row => row.Id)
+                .ToListAsync(cancellationToken);
+            foreach (var deliveryId in deliveryIds)
+            {
+                // The user id is the foreign key EF needs to order this delete before the user's.
+                MarkDeleted(new ReminderDelivery { Id = deliveryId, UserId = ownerId });
+            }
 
             await RemoveInvitationsAsync(ownerId, account.NormalizedEmail, cancellationToken);
             await RemoveIdentityDependentsAsync(ownerId, cancellationToken);

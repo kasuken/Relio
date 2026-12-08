@@ -4,7 +4,78 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-07
+
 ### Added
+
+- Trusted forwarded headers for per-client rate limiting behind a reverse proxy (issue #160). Opt in with
+  `Security:ForwardedHeaders:Enabled` (optionally `KnownProxies`, `KnownNetworks`, `ForwardLimit`); the hosted
+  App Service deployment enables it in Bicep. `X-Forwarded-Host` is never used. Without it every visitor
+  behind a proxy shares one registration, login and password-reset budget. See `docs/self-hosting.md`.
+- The Staging and Hosted backup check workflows now say so in the run (a notice or warning annotation) when
+  they are not configured, instead of only showing as skipped (issue #161).
+
+### Changed
+
+- Landing and features pages now describe difficult moments and people search and filtering as available
+  (issue #159), and the marketing claim checklist matches.
+
+### Fixed
+
+- Pinned `System.Security.Cryptography.Pkcs` to 10.0.13 to clear the known vulnerabilities that the
+  transitive 9.0.11 from `Microsoft.Data.SqlClient` raised in NuGet audit, which failed the build.
+
+## [0.1.0] - 2026-10-13
+
+### Added
+
+- Backups and a restore drill (issue #119). Self-hosted instances get an opt-in `backup` compose
+  profile: a verified daily database backup and a separate key-material backup, both encrypted with
+  `age` to a public key, with retention, a health status and optional ping URLs as the failure signal,
+  and a `restore` profile that restores them. A `restore-drill` workflow rebuilds a throwaway instance
+  from the encrypted archives alone and checks readiness, exact decryption and a key-material negative
+  control. Azure SQL point-in-time and weekly long-term retention and transparent data encryption are
+  now declared in Bicep, Key Vault purge protection is an opt-in parameter, and an optional read-only
+  `hosted-backup-check` workflow monitors them. See `docs/operations/backup-restore.md`.
+
+- Staging deployment for the hosted service (issue #120): an isolated Azure resource group with its
+  own web app, SQL database, Key Vault and Log Analytics workspace (`infra/staging.bicep`), an OIDC
+  deployment identity limited to that resource group, and a `staging.yml` workflow that waits for CI,
+  previews and deploys the infrastructure, deploys the app, and verifies readiness, TLS, the HTTPS
+  redirect, HSTS, security headers and noindex. A second start proves repeatable migrations. The
+  staging app runs with `Staging` settings, invitation-only registration, billing off and no
+  analytics. Setup, secrets and evidence are in `docs/operations/staging.md`; CI now compiles the
+  Bicep templates and the verification script.
+
+- Operational monitoring and structured logging (#123). Unhandled HTTP errors, unhandled interactive
+  circuit failures, reminder job and metrics retention failures are logged as events with stable ids
+  9001-9005 that carry only the exception type, never notes, difficult moments or form values. A
+  sanitized signal now covers Blazor circuit failures while the framework's own log categories stay
+  suppressed. Hosted deployments use JSON console logging and can opt in to an Azure alert rule and email
+  action group (`alertEmailAddress`); self-hosted Compose gains log rotation and `RELIO_LOG_FORMAT=json`.
+  See `docs/operations/monitoring.md`.
+
+- Links between people (#129): connect two profiles as partner, parent and child, siblings, colleagues and
+  more; shown on both profiles with the reciprocal, moved by merge, removed with a person, exported and
+  restored. Migration `AddPersonLinks`.
+- Hosted billing with Stripe, following the LearnStack implementation. Off by default
+  (`Billing:Provider=None`): a self-hosted instance has no plans and no limits. With
+  `Billing:Provider=Stripe`, accounts are on a Free plan for up to 25 active people (archived people
+  don't count) and can subscribe to Relio Pro, with unlimited people, for $2 a month or $12 a year.
+  - `/Account/Manage/Plan` shows the plan and usage, starts Stripe Checkout (monthly or yearly),
+    confirms a purchase as soon as the user returns, and opens the Stripe customer portal to change
+    payment details, see invoices or cancel. Settings links to it when billing is on.
+  - The limit is enforced in the services that add or restore people (create, restore, import, merge
+    and JSON restore); nothing is deleted when an account returns to Free.
+  - Signature-verified webhooks at `/api/webhooks/billing`, applied once per event id in the same save
+    as their ledger row, ignoring out-of-order and other products' events on a shared Stripe account.
+    A failed payment keeps Relio Pro through Stripe's retries.
+  - Account deletion cancels the subscription at Stripe before deleting anything; account email
+    changes are passed on to the Stripe customer.
+  - `/pricing`, the landing page and the features page show the plans and prices when billing is on.
+  - Migration `AddHostedBilling` adds `UserSubscriptions` and `ProcessedBillingEvents`. Setup and the
+    privacy boundaries are in `docs/security/billing.md`; the Bicep templates take `billingProvider`
+    and the two price ids, with the secrets in Key Vault.
 
 - SaaS and self-hosted deployment (epic #63; issues #64–#67). Multi-stage Dockerfile
   running as a non-root user with an in-container `/dev/tcp` health check against `/health/live`.
@@ -393,6 +464,11 @@ All notable changes to this project are documented in this file.
 - CI: SQL Server service container, a `dotnet ef migrations has-pending-model-changes` gate and a `dotnet ef database update` proof step.
 - Relio design system: MudBlazor light and dark theme that follows the system setting, self-hosted Alegreya and Hanken Grotesk fonts, CSS tokens and the timeline thread styles.
 - Initial .NET 10 Blazor solution with MudBlazor, health checks, CI, CodeQL and CLA workflows.
+
+### Changed
+
+- `/health/ready` also reports unhealthy while EF Core migrations are pending, so a ready instance is
+  connected and its schema is current.
 
 ### Fixed
 

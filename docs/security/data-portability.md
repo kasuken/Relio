@@ -17,7 +17,7 @@ file on the server.
 
 ## Restore boundaries
 
-Restore accepts an export only when the destination account has no people,
+Restore accepts an export only when the destination account has no people, links between people,
 tags, interactions, notes, reminders, or non-default relationship types.
 Registration-created profile and default relationship-type rows are allowed.
 The import is validated as a whole and saved in one database operation; an
@@ -37,10 +37,21 @@ credentials. Other portable profile and calendar settings and the reminder
 history are restored. Email delivery must be configured again by the account
 holder.
 
+The reminder email delivery ledger (`ReminderDeliveries`, issue #121) is operational metadata
+(ids and dates only, retention-purged after 14 days): it is not exported and a restore never
+creates rows for it.
+
 The optional product-activity contribution is present in a JSON export for
 access and erasure portability, but is not restored. It is instance-local
 analytics and must not alter the destination instance's cohort measurements.
 Collection remains governed by the destination's own configuration.
+
+Hosted billing state (`UserSubscriptions`: the plan, its dates and the Stripe customer and
+subscription ids) is not exported: the billing history belongs to Stripe and is available through
+its customer portal. A restore never creates or changes a subscription, so it can never grant a plan.
+On a hosted instance with billing on, a restore into a free account is refused, with nothing saved,
+when the export has more active people than the free plan allows; the account holder subscribes
+first and then restores. See [billing.md](billing.md).
 
 ## vCard boundaries
 
@@ -50,5 +61,5 @@ people. It does not include notes, interactions, reminders, relationship types,
 tags, profile settings, or analytics. In particular, narrative content is never
 silently added to a person's vCard.
 
-The current product has no difficult-moment entity; this export does not claim
+Links between people are not part of the vCard export either. The current product has no difficult-moment entity; this export does not claim
 to include difficult moments.

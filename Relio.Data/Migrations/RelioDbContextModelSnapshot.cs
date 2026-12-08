@@ -230,6 +230,84 @@ namespace Relio.Data.Migrations
                     b.ToTable("RegistrationInvitations", (string)null);
                 });
 
+            modelBuilder.Entity("Relio.Data.Billing.ProcessedBillingEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("ProcessedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ProviderEventId")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProviderEventId")
+                        .IsUnique();
+
+                    b.ToTable("ProcessedBillingEvents", (string)null);
+                });
+
+            modelBuilder.Entity("Relio.Data.Billing.UserSubscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("BillingProviderCustomerId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("BillingProviderSubscriptionId")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTime?>("GracePeriodEndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("LastBillingEventAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("PlanCancelsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("PlanRenewsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Tier")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BillingProviderCustomerId");
+
+                    b.HasIndex("BillingProviderSubscriptionId");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("UserSubscriptions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserSubscriptions_Tier", "[Tier] IN (N'Free', N'Pro')");
+                        });
+                });
+
             modelBuilder.Entity("Relio.Data.Identity.RelioUser", b =>
                 {
                     b.Property<string>("Id")
@@ -300,6 +378,59 @@ namespace Relio.Data.Migrations
                         .HasFilter("[NormalizedUserName] IS NOT NULL");
 
                     b.ToTable("AspNetUsers", (string)null);
+                });
+
+            modelBuilder.Entity("Relio.Data.Reminders.ReminderDelivery", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("ClaimedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateOnly>("DeliveryDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateOnly>("OccurrenceDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClaimedAtUtc")
+                        .HasDatabaseName("IX_ReminderDeliveries_ClaimedAtUtc");
+
+                    b.HasIndex("UserId", "Kind", "SourceId", "OccurrenceDate")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReminderDeliveries_DeliveryKey");
+
+                    b.ToTable("ReminderDeliveries", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ReminderDeliveries_Kind", "[Kind] IN (N'Reminder', N'Birthday')");
+
+                            t.HasCheckConstraint("CK_ReminderDeliveries_Status", "[Status] IN (N'Pending', N'Sent')");
+                        });
                 });
 
             modelBuilder.Entity("Relio.Domain.ContactMethod", b =>
@@ -658,6 +789,53 @@ namespace Relio.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Relio.Domain.PersonLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("OwnerId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<Guid>("PersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("RelatedPersonId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PersonId");
+
+                    b.HasIndex("RelatedPersonId");
+
+                    b.HasIndex("OwnerId", "RelatedPersonId");
+
+                    b.HasIndex("OwnerId", "PersonId", "RelatedPersonId")
+                        .IsUnique();
+
+                    b.ToTable("PersonLinks", t =>
+                        {
+                            t.HasCheckConstraint("CK_PersonLinks_DistinctPeople", "[PersonId] <> [RelatedPersonId]");
+
+                            t.HasCheckConstraint("CK_PersonLinks_Kind", "[Kind] IN (N'Partner', N'FormerPartner', N'Parent', N'Child', N'Sibling', N'Grandparent', N'Grandchild', N'Relative', N'Friend', N'Colleague', N'Manager', N'DirectReport', N'Neighbour', N'Other')");
+                        });
+                });
+
             modelBuilder.Entity("Relio.Domain.ProductActivity", b =>
                 {
                     b.Property<Guid>("Id")
@@ -968,6 +1146,25 @@ namespace Relio.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Relio.Data.Billing.UserSubscription", b =>
+                {
+                    b.HasOne("Relio.Data.Identity.RelioUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Relio.Data.Reminders.ReminderDelivery", b =>
+                {
+                    b.HasOne("Relio.Data.Identity.RelioUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_ReminderDeliveries_AspNetUsers_UserId");
+                });
+
             modelBuilder.Entity("Relio.Domain.ContactMethod", b =>
                 {
                     b.HasOne("Relio.Data.Identity.RelioUser", null)
@@ -1078,6 +1275,28 @@ namespace Relio.Data.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("RelationshipType");
+                });
+
+            modelBuilder.Entity("Relio.Domain.PersonLink", b =>
+                {
+                    b.HasOne("Relio.Data.Identity.RelioUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("FK_PersonLinks_AspNetUsers_OwnerId");
+
+                    b.HasOne("Relio.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("PersonId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Relio.Domain.Person", null)
+                        .WithMany()
+                        .HasForeignKey("RelatedPersonId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Relio.Domain.ProductActivity", b =>

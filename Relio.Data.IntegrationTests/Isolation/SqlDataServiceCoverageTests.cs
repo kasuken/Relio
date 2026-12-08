@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Relio.Application.Accounts;
 using Relio.Application.Administration;
+using Relio.Application.Billing;
 using Relio.Application.Dashboard;
 using Relio.Application.DifficultMoments;
 using Relio.Application.Interactions;
@@ -29,6 +30,7 @@ using Relio.Data.IntegrationTests.Notes;
 using Relio.Data.IntegrationTests.Onboarding;
 using Relio.Data.IntegrationTests.People;
 using Relio.Data.IntegrationTests.Profile;
+using Relio.Data.IntegrationTests.Reminders;
 using Relio.Data.IntegrationTests.Time;
 
 namespace Relio.Data.IntegrationTests.Isolation;
@@ -612,6 +614,45 @@ internal static class ServiceCoverageCatalog
                     nameof(DifficultMomentSqlServerTests.Difficult_moment_creation_and_reads_round_trip_with_sql_server),
                     SqlIsolationEvidence.OwnerOperation))),
 
+        CurrentUserWithForeignIdsAndArchiveRules<IPersonLinkService>(
+            Method(nameof(IPersonLinkService.ListForPersonAsync),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_links_are_isolated_by_owner_for_all_reads_and_mutations),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.MissingPrimary),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_link_creation_reads_updates_and_deletes_round_trip_on_SQL_Server),
+                    SqlIsolationEvidence.OwnerOperation),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Linking_archived_people_is_refused_but_existing_links_stay_listed),
+                    SqlIsolationEvidence.ArchiveRule)),
+            Method(nameof(IPersonLinkService.CreateAsync),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_links_are_isolated_by_owner_for_all_reads_and_mutations),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.ForeignIdRejected),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_link_creation_reads_updates_and_deletes_round_trip_on_SQL_Server),
+                    SqlIsolationEvidence.OwnerOperation),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Linking_archived_people_is_refused_but_existing_links_stay_listed),
+                    SqlIsolationEvidence.ArchiveRule)),
+            Method(nameof(IPersonLinkService.UpdateAsync),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_links_are_isolated_by_owner_for_all_reads_and_mutations),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.MissingPrimary),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_link_creation_reads_updates_and_deletes_round_trip_on_SQL_Server),
+                    SqlIsolationEvidence.OwnerOperation),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Linking_archived_people_is_refused_but_existing_links_stay_listed),
+                    SqlIsolationEvidence.ArchiveRule)),
+            Method(nameof(IPersonLinkService.DeleteAsync),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_links_are_isolated_by_owner_for_all_reads_and_mutations),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.MissingPrimary),
+                Scenario<PersonLinkSqlServerTests>(
+                    nameof(PersonLinkSqlServerTests.Person_link_creation_reads_updates_and_deletes_round_trip_on_SQL_Server),
+                    SqlIsolationEvidence.OwnerOperation))),
+
         CurrentUser<INotificationPreferencesService>(
             Method(nameof(INotificationPreferencesService.GetPreferencesAsync),
                 Scenario<CurrentUserSqlIsolationTests>(
@@ -632,6 +673,12 @@ internal static class ServiceCoverageCatalog
             Method(nameof(IReminderSchedulerRunner.RunDueRemindersJobAsync),
                 Scenario<ReminderCapabilitySqlIsolationTests>(
                     nameof(ReminderCapabilitySqlIsolationTests.Trusted_scheduler_delivers_per_owner_and_stamps_due_reminders_once),
+                    SqlIsolationEvidence.TrustedMultiOwner),
+                Scenario<ReminderDeliverySqlServerTests>(
+                    nameof(ReminderDeliverySqlServerTests.A_competing_worker_that_claims_first_wins_and_the_loser_sends_nothing),
+                    SqlIsolationEvidence.TrustedMultiOwner),
+                Scenario<ReminderDeliverySqlServerTests>(
+                    nameof(ReminderDeliverySqlServerTests.Parallel_workers_deliver_each_occurrence_exactly_once),
                     SqlIsolationEvidence.TrustedMultiOwner))),
 
         CurrentUser<IUserTimeZoneService>(
@@ -817,6 +864,39 @@ internal static class ServiceCoverageCatalog
                     nameof(ProductActivityLaneSqlServerTests.Concurrent_activity_records_are_serialized_on_one_context),
                     SqlIsolationEvidence.OwnerOperation))),
 
+        CurrentUser<ISubscriptionService>(
+            Method(nameof(ISubscriptionService.GetSummaryAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Subscription_service_reads_and_writes_only_the_signed_in_owners_plan),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.OwnerOperation)),
+            Method(nameof(ISubscriptionService.StartCheckoutAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Subscription_service_reads_and_writes_only_the_signed_in_owners_plan),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.OwnerOperation)),
+            Method(nameof(ISubscriptionService.OpenPortalAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Subscription_service_reads_and_writes_only_the_signed_in_owners_plan),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.OwnerOperation)),
+            Method(nameof(ISubscriptionService.ConfirmCheckoutAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Subscription_service_reads_and_writes_only_the_signed_in_owners_plan),
+                    SqlIsolationEvidence.CrossOwner | SqlIsolationEvidence.OwnerOperation))),
+
+        Capability<IBillingWebhookProcessor>(
+            Method(nameof(IBillingWebhookProcessor.ProcessAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Webhook_processor_applies_signed_events_to_the_named_owner_only_and_rejects_unsigned_ones),
+                    SqlIsolationEvidence.CapabilityAccepted | SqlIsolationEvidence.CapabilityRejected),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.A_concurrent_duplicate_delivery_loses_on_the_unique_event_index_and_changes_nothing),
+                    SqlIsolationEvidence.CapabilityAccepted))),
+
+        Trusted<IBillingCustomerEmailSync>(
+            Method(nameof(IBillingCustomerEmailSync.SyncAsync),
+                Scenario<BillingSqlIsolationTests>(
+                    nameof(BillingSqlIsolationTests.Email_sync_updates_only_the_named_users_billing_customer),
+                    SqlIsolationEvidence.TrustedMultiOwner))),
+
         AggregateAdministrator<IProductMetricsReportService>(
             Method(nameof(IProductMetricsReportService.GetAsync),
                 Scenario<ProductMetricsSqlServerTests>(
@@ -892,7 +972,8 @@ internal static class ServiceCoverageCatalog
         new("Relio.Application.Reminders.BirthdayReminderCalculator", "Pure birthday-date calculation; user time-zone reads are proved by IReminderService and IUserTimeZoneService."),
         new("Relio.Application.Reminders.ReachOutCalculator", "Pure cadence-date calculation; owner scoping is proved by IReminderService."),
         new("Relio.Application.Reminders.ReminderRecurrence", "Pure recurrence-date calculation; persistence and owner scoping are proved by IReminderService."),
-        new("Relio.Application.DifficultMoments.DifficultMomentRules", "Pure difficult moment input validation; persistence and owner scoping are proved by IDifficultMomentService."),
+        new("Relio.Application.People.PersonLinkRules", "Pure link input validation; persistence, ownership of both people and the pair rules are proved by IPersonLinkService."),
+        new("Relio.Application.DifficultMoments.DifficultMomentRules","Pure difficult moment input validation; persistence and owner scoping are proved by IDifficultMomentService."),
         new("Relio.Application.Portability.UserDataPortabilityRules", "Pure portable-document validation; real restore ownership and fresh-destination behavior are proved by IUserDataPortabilityService."),
         new("Relio.Application.Metrics.ProductActivityCohortRules", "Pure cohort-date calculation; persisted owner attribution is proved by IProductActivityService."),
     ];
