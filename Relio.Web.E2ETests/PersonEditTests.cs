@@ -118,7 +118,36 @@ public class PersonEditTests(RelioAppFixture fixture)
         await ChooseLabelAsync(phoneRow, page, "Mobile");
 
         await TagField(page).FillAsync("Chess");
-        await Options(page).Filter(new() { HasTextString = "Create tag" }).WaitForAsync();
+        // DIAGNOSTIC PROBE (temporary): record page state while waiting for the create option.
+        var probeLog = new List<string>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var found = false;
+        while (sw.ElapsedMilliseconds < 12_000)
+        {
+            probeLog.Add($"{sw.ElapsedMilliseconds}ms " + await page.EvaluateAsync<string>("""
+                () => {
+                  const a = document.activeElement;
+                  const tag = document.querySelector("[data-testid='person-tags-field'] input");
+                  const label2 = document.querySelectorAll("[data-testid='person-contact-method-label-field'] input")[1];
+                  return [
+                    'active=' + (a?.closest('[data-testid]')?.getAttribute('data-testid') ?? a?.tagName),
+                    'ready=' + document.documentElement.getAttribute('data-app-ready'),
+                    'reconnect=' + (document.querySelector('#components-reconnect-modal')?.open ?? 'none'),
+                    'tagVal=' + tag?.value,
+                    'tagExpanded=' + tag?.getAttribute('aria-expanded'),
+                    'label2=' + label2?.value,
+                    'open=' + document.querySelectorAll('.mud-popover-open').length,
+                    'items=' + [...document.querySelectorAll('.mud-popover-open .mud-list-item')].map(e => e.textContent.trim()).join(','),
+                  ].join(' ');
+                }
+                """));
+            if (await Options(page).Filter(new() { HasTextString = "Create tag" }).IsVisibleAsync()) { found = true; break; }
+            await Task.Delay(400);
+        }
+        if (!found)
+        {
+            throw new Xunit.Sdk.XunitException("PROBE create option never appeared:\n" + string.Join("\n", probeLog));
+        }
         await TagField(page).PressAsync("Enter");
         await Expect(Chips(page)).ToHaveTextAsync(["Climbing", "Chess"]);
         await Expect(page).ToHaveURLAsync(EditUrl); // Enter chose the tag; it did not submit the form.
