@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A failing end-to-end test now leaves a Playwright trace behind (`FAILED-{test}-{guid}.zip` in the
+  `playwright-traces` CI artifact). Before, only tests that passed exported one, because the export ran
+  in `ClosePageAsync`, which a failing test never reaches.
+
 ## [0.2.0] - 2026-11-07
 
 ### Added

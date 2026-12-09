@@ -1449,8 +1449,10 @@ or an actual SignalR circuit.
     delay, or tests race Blazor Server's circuit connecting.
   - `RelioAppFixture.ClosePageAsync(page)` ends a test: exports a Playwright trace (screenshots,
     DOM snapshots, actions) to `playwright-traces/` next to the test binaries, then closes the
-    context. Always call this instead of `page.Context.CloseAsync()` directly, so a failure always
-    has a trace to inspect.
+    context. Always call this instead of `page.Context.CloseAsync()` directly, so every test leaves
+    a trace. A test that throws never reaches it: the fixture exports `FAILED-{test}-{guid}.zip`
+    for each context still open when the run ends. Only pages from `fixture.NewPageAsync` are
+    traced, not `VariantApp` pages or contexts a test creates itself.
   - To exercise a variant of the app (e.g. a later test swapping in an email sink instead of a
     real sender), build a second factory from
     `fixture.App.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => ...))` -

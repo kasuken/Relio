@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.Playwright;
 using Relio.Data.Seeding;
@@ -36,13 +37,23 @@ public sealed class RelioAppFixture : IAsyncLifetime
     public string BaseUrl => App.ServerAddress;
 
     /// <summary>
-    /// Where <see cref="ClosePageAsync"/> exports Playwright traces (one zip per test, always -
-    /// not just on failure, since there is no cheap way to know a test's outcome from inside it
-    /// with xUnit v2). CI only uploads this directory as a build artifact when the job fails (see
-    /// .github/workflows/ci.yml); on a green run the zips are simply discarded with the rest of
-    /// the build output.
+    /// Where Playwright traces are exported, one zip per browser context. <see cref="ClosePageAsync"/>
+    /// writes <c>{test}-{guid}.zip</c> for every test that reaches it. A test that throws never
+    /// reaches it, so <see cref="DisposeAsync"/> writes <c>FAILED-{test}-{guid}.zip</c> for every
+    /// context still open at the end of the run (xUnit v2 gives no cheap way to know a test's
+    /// outcome from inside it). CI only uploads this directory as a build artifact when the job
+    /// fails (see .github/workflows/ci.yml); on a green run the zips are simply discarded with the
+    /// rest of the build output.
     /// </summary>
     public static string TraceDirectory { get; } = Path.Combine(AppContext.BaseDirectory, "playwright-traces");
+
+    /// <summary>
+    /// Traced contexts from <see cref="NewPageAsync"/> that have not been closed yet, with the name
+    /// of the test that opened each one. A context leaves as soon as it closes, however it is
+    /// closed, so whatever is left at <see cref="DisposeAsync"/> belongs to a test that failed
+    /// before <see cref="ClosePageAsync"/>.
+    /// </summary>
+    private readonly ConcurrentDictionary<IBrowserContext, string> _openContexts = new();
 
     public async Task InitializeAsync()
     {
@@ -70,6 +81,9 @@ public sealed class RelioAppFixture : IAsyncLifetime
 
     public async Task DisposeAsync()
     {
+        // Before the browser closes, which would throw these traces away.
+        await ExportUnclosedTracesAsync();
+
         if (Browser is not null)
         {
             await Browser.CloseAsync();
@@ -102,10 +116,15 @@ public sealed class RelioAppFixture : IAsyncLifetime
     /// The browser context's BCP 47 locale, such as <c>"fr-FR"</c>, or null to use Playwright's
     /// default. Useful for proving that user input does not depend on the browser's locale.
     /// </param>
+    /// <param name="testName">
+    /// Names the trace exported if the test fails before <see cref="ClosePageAsync"/>; defaults to
+    /// the calling test method's name.
+    /// </param>
     public async Task<IPage> NewPageAsync(
         ViewportSize? viewport = null,
         string? timezoneId = null,
-        string? locale = null)
+        string? locale = null,
+        [CallerMemberName] string testName = "")
     {
         var context = await Browser.NewContextAsync(new BrowserNewContextOptions
         {
@@ -115,14 +134,18 @@ public sealed class RelioAppFixture : IAsyncLifetime
             Locale = locale,
         });
 
-        // Always on (cheap for this suite's size): exported by ClosePageAsync below, so a failure
-        // has a trace/screenshots to inspect without having to reproduce it locally.
+        // Always on (cheap for this suite's size): exported by ClosePageAsync below, or by
+        // DisposeAsync if the test fails first, so a failure has a trace/screenshots to inspect
+        // without having to reproduce it locally.
         await context.Tracing.StartAsync(new TracingStartOptions
         {
             Screenshots = true,
             Snapshots = true,
             Sources = true,
         });
+
+        _openContexts[context] = testName;
+        context.Close += (_, _) => _openContexts.TryRemove(context, out _);
 
         return await context.NewPageAsync();
     }
@@ -158,7 +181,8 @@ public sealed class RelioAppFixture : IAsyncLifetime
     /// <summary>
     /// Ends a test: exports its Playwright trace (see <see cref="TraceDirectory"/>) and closes its
     /// browser context. Always call this instead of <c>page.Context.CloseAsync()</c> directly, so
-    /// every test leaves a trace behind.
+    /// every passing test leaves a trace behind too (a failing one gets its trace from
+    /// <see cref="DisposeAsync"/>).
     /// </summary>
     /// <param name="page">The page returned by <see cref="NewPageAsync"/>.</param>
     /// <param name="testName">
@@ -171,5 +195,34 @@ public sealed class RelioAppFixture : IAsyncLifetime
 
         await page.Context.Tracing.StopAsync(new TracingStopOptions { Path = tracePath });
         await page.Context.CloseAsync();
+    }
+
+    /// <summary>
+    /// Exports a <c>FAILED-</c> trace for every context a test left open (see
+    /// <see cref="_openContexts"/>). One context that cannot be stopped is logged and skipped:
+    /// an exception here would fail the whole collection, not the test that left it open.
+    /// </summary>
+    private async Task ExportUnclosedTracesAsync()
+    {
+        if (_openContexts.IsEmpty)
+        {
+            return;
+        }
+
+        Directory.CreateDirectory(TraceDirectory);
+
+        foreach (var (context, testName) in _openContexts.ToArray())
+        {
+            var tracePath = Path.Combine(TraceDirectory, $"FAILED-{testName}-{Guid.NewGuid():N}.zip");
+            try
+            {
+                await context.Tracing.StopAsync(new TracingStopOptions { Path = tracePath });
+                Console.WriteLine($"Exported the trace of {testName}, which did not close its page: {tracePath}");
+            }
+            catch (PlaywrightException exception)
+            {
+                Console.WriteLine($"Could not export the trace of {testName}: {exception.Message}");
+            }
+        }
     }
 }

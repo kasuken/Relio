@@ -83,10 +83,10 @@ jobs:
           path: '**/TestResults/**/coverage.cobertura.xml'
           if-no-files-found: error
 
-      # RelioAppFixture.ClosePageAsync (Relio.Web.E2ETests/Infrastructure/RelioAppFixture.cs)
-      # exports a Playwright trace (screenshots, DOM snapshots, actions) for every E2E test, not
-      # just failing ones - cheap for this suite's size. Only uploaded when the job actually
-      # fails, so a green run has no extra artifact to manage.
+      # RelioAppFixture (Relio.Web.E2ETests/Infrastructure/RelioAppFixture.cs) exports a
+      # Playwright trace (screenshots, DOM snapshots, actions) for every E2E test, not just failing
+      # ones - cheap for this suite's size. A failing test's trace is the FAILED-*.zip one. Only
+      # uploaded when the job actually fails, so a green run has no extra artifact to manage.
       - name: Upload Playwright traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
