@@ -72,8 +72,14 @@ jobs:
       - name: Install Playwright Chromium
         run: pwsh Relio.Web.E2ETests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
 
+      # The end-to-end tests run on their own, after the other test projects. Run together in one
+      # `dotnet test`, the test assemblies execute in parallel, and the E2E suite's in-process app
+      # and headless browser compete with them for the runner's CPU, which made E2E timing flaky.
       - name: Test
-        run: dotnet test --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage"
+        run: dotnet test --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage" --filter "FullyQualifiedName!~Relio.Web.E2ETests"
+
+      - name: End-to-end tests
+        run: dotnet test Relio.Web.E2ETests/Relio.Web.E2ETests.csproj --no-build --configuration Release --verbosity normal --collect:"XPlat Code Coverage"
 
       - name: Upload coverage
         if: always()
