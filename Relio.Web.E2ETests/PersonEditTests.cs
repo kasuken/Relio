@@ -38,6 +38,9 @@ public class PersonEditTests(RelioAppFixture fixture)
 
     private static ILocator Options(IPage page) => page.Locator(".mud-popover-open .mud-list-item");
 
+    private static ILocator CreateTagOption(IPage page, string name) =>
+        Options(page).Filter(new() { HasTextString = $"Create tag “{name}”" });
+
     private async Task<string> RegisterFreshUserAsync(IPage page, string prefix = "edit")
     {
         var email = NewEmail(prefix);
@@ -78,13 +81,22 @@ public class PersonEditTests(RelioAppFixture fixture)
     {
         var field = TagField(page);
         await field.ClickAsync();
-        await field.PressSequentiallyAsync(name, new() { Delay = 150 });
+
+        for (var index = 0; index < name.Length; index++)
+        {
+            await field.PressSequentiallyAsync(name[index].ToString(), new() { Delay = 25 });
+
+            if (index < name.Length - 1)
+            {
+                await Expect(CreateTagOption(page, name[..(index + 1)])).ToBeVisibleAsync();
+            }
+        }
     }
 
     private static async Task CreateTagByTypingAsync(IPage page, string name)
     {
         await TypeTagAsync(page, name);
-        var createOption = Options(page).Filter(new() { HasTextString = "Create tag" });
+        var createOption = CreateTagOption(page, name);
         await Expect(createOption).ToBeVisibleAsync();
         await createOption.ClickAsync();
     }
@@ -132,7 +144,7 @@ public class PersonEditTests(RelioAppFixture fixture)
         await ChooseLabelAsync(phoneRow, page, "Mobile");
 
         await TypeTagAsync(page, "Chess");
-        await Options(page).Filter(new() { HasTextString = "Create tag" }).WaitForAsync();
+        await Expect(CreateTagOption(page, "Chess")).ToBeVisibleAsync();
         await TagField(page).PressAsync("Enter");
         await Expect(Chips(page)).ToHaveTextAsync(["Climbing", "Chess"]);
         await Expect(page).ToHaveURLAsync(EditUrl); // Enter chose the tag; it did not submit the form.
