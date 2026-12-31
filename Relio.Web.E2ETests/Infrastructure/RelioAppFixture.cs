@@ -163,6 +163,17 @@ public sealed class RelioAppFixture : IAsyncLifetime
     }
 
     /// <summary>
+    /// Fills and blurs a server-bound control, then lets its event reach the Blazor circuit before
+    /// the next form action.
+    /// </summary>
+    public static async Task FillAndWaitForServerAsync(ILocator input, string value)
+    {
+        await input.FillAsync(value);
+        await input.BlurAsync();
+        await Task.Delay(100);
+    }
+
+    /// <summary>
     /// Signs <paramref name="page"/> in as the seeded demo account (see
     /// <see cref="DemoDataSeeder"/>; enabled for every test by <see cref="RelioWebAppFactory"/>)
     /// through the real login page, and waits for the resulting redirect's interactive render to

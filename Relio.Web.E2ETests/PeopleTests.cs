@@ -87,7 +87,8 @@ public class PeopleTests(RelioAppFixture fixture)
         await page.GetByLabel("Nickname").FillAsync("Countess");
         // "Friend" being on offer proves registration seeded the default relationship types.
         await ChooseAsync(page, "person-relationship-field", "Friend");
-        await page.Locator("[data-testid='person-birthday-day-field'] input").FillAsync("29");
+        await RelioAppFixture.FillAndWaitForServerAsync(
+            page.Locator("[data-testid='person-birthday-day-field'] input"), "29");
         await ChooseAsync(page, "person-birthday-month-field", "February");
         await page.GetByLabel("How you met").FillAsync("At a talk about engines.");
         await page.GetByLabel("Details").FillAsync("Writes long letters.\nLikes music.");
@@ -138,15 +139,18 @@ public class PeopleTests(RelioAppFixture fixture)
 
         await OpenAddPersonAsync(page);
         await page.GetByLabel("First name").FillAsync(NewFirstName());
-        await page.Locator("[data-testid='person-birthday-day-field'] input").FillAsync("31");
+        await RelioAppFixture.FillAndWaitForServerAsync(
+            page.Locator("[data-testid='person-birthday-day-field'] input"), "31");
         await ChooseAsync(page, "person-birthday-month-field", "April");
         await page.Locator("[data-testid='person-form-save']").ClickAsync();
         await Expect(page.Locator("[data-testid='person-birthday-error']"))
             .ToHaveTextAsync("That date doesn't exist. Check the day, month and year.");
 
-        await page.Locator("[data-testid='person-birthday-day-field'] input").FillAsync("1");
+        await RelioAppFixture.FillAndWaitForServerAsync(
+            page.Locator("[data-testid='person-birthday-day-field'] input"), "1");
         await ChooseAsync(page, "person-birthday-month-field", "January");
-        await page.Locator("[data-testid='person-birthday-year-field'] input").FillAsync("9999");
+        await RelioAppFixture.FillAndWaitForServerAsync(
+            page.Locator("[data-testid='person-birthday-year-field'] input"), "9999");
         await page.Locator("[data-testid='person-form-save']").ClickAsync();
         await Expect(page.Locator("[data-testid='person-birthday-error']"))
             .ToHaveTextAsync("Enter a date in the past or today.");

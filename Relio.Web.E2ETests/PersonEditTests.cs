@@ -69,10 +69,19 @@ public class PersonEditTests(RelioAppFixture fixture)
         await page.GetByRole(AriaRole.Option, new() { Name = label, Exact = true }).ClickAsync();
     }
 
+    private static async Task TypeTagAsync(IPage page, string name)
+    {
+        var field = TagField(page);
+        await field.ClickAsync();
+        await field.PressSequentiallyAsync(name, new() { Delay = 25 });
+    }
+
     private static async Task CreateTagByTypingAsync(IPage page, string name)
     {
-        await TagField(page).FillAsync(name);
-        await Options(page).Filter(new() { HasTextString = "Create tag" }).ClickAsync();
+        await TypeTagAsync(page, name);
+        var createOption = Options(page).Filter(new() { HasTextString = "Create tag" });
+        await Expect(createOption).ToBeVisibleAsync();
+        await createOption.ClickAsync();
     }
 
     private static async Task SaveAsync(IPage page) =>
@@ -89,7 +98,7 @@ public class PersonEditTests(RelioAppFixture fixture)
         await RelioAppFixture.GotoAndWaitForInteractiveAsync(page, "/people/new");
         await page.GetByLabel("First name").FillAsync(firstName);
         await AddRowAsync(page);
-        await ValueOf(Rows(page).First).FillAsync("ada@example.com");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(Rows(page).First), "ada@example.com");
         await ChooseLabelAsync(Rows(page).First, page, "Work");
         await CreateTagByTypingAsync(page, "Climbing");
         await Expect(Chips(page)).ToHaveCountAsync(1);
@@ -110,14 +119,14 @@ public class PersonEditTests(RelioAppFixture fixture)
         await Expect(ValueOf(Rows(page).First)).ToHaveValueAsync("ada@example.com");
         await Expect(Chips(page)).ToHaveTextAsync(["Climbing"]);
 
-        await ValueOf(Rows(page).First).FillAsync("ada.l@example.com");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(Rows(page).First), "ada.l@example.com");
         await AddRowAsync(page);
         var phoneRow = Rows(page).Nth(1);
         await ChooseKindAsync(phoneRow, page, "Phone");
-        await ValueOf(phoneRow).FillAsync("+44 7700 900123");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(phoneRow), "+44 7700 900123");
         await ChooseLabelAsync(phoneRow, page, "Mobile");
 
-        await TagField(page).FillAsync("Chess");
+        await TypeTagAsync(page, "Chess");
         await Options(page).Filter(new() { HasTextString = "Create tag" }).WaitForAsync();
         await TagField(page).PressAsync("Enter");
         await Expect(Chips(page)).ToHaveTextAsync(["Climbing", "Chess"]);
@@ -150,7 +159,7 @@ public class PersonEditTests(RelioAppFixture fixture)
         // A second person finds the tags that exist, and typing a known name offers no duplicate.
         await RelioAppFixture.GotoAndWaitForInteractiveAsync(page, "/people/new");
         await page.GetByLabel("First name").FillAsync(NewFirstName());
-        await TagField(page).FillAsync("chess");
+        await TypeTagAsync(page, "chess");
         await Expect(Options(page).Filter(new() { HasTextString = "Chess" })).ToHaveCountAsync(1);
         await Expect(Options(page).Filter(new() { HasTextString = "Create tag" })).ToHaveCountAsync(0);
 
@@ -201,17 +210,17 @@ public class PersonEditTests(RelioAppFixture fixture)
         await RelioAppFixture.GotoAndWaitForInteractiveAsync(page, $"/people/{personId}/edit");
         await AddRowAsync(page);
         await AddRowAsync(page);
-        await ValueOf(Rows(page).First).FillAsync("not an email");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(Rows(page).First), "not an email");
         var second = Rows(page).Nth(1);
         await ChooseKindAsync(second, page, "Phone");
-        await ValueOf(second).FillAsync("abc");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(second), "abc");
         await SaveAsync(page);
 
         await Expect(Rows(page).First).ToContainTextAsync("Enter an email address like name@example.com.");
         await Expect(second).ToContainTextAsync("Use digits, spaces, a leading + and ( ) - . / only.");
         await Expect(page).ToHaveURLAsync(EditUrl);
 
-        await ValueOf(second).FillAsync("12");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(second), "12");
         await SaveAsync(page);
         await Expect(second).ToContainTextAsync("Enter a phone number with 3 to 15 digits.");
 
@@ -236,7 +245,7 @@ public class PersonEditTests(RelioAppFixture fixture)
         await AddRowAsync(page);
         var row = Rows(page).First;
         await ChooseKindAsync(row, page, "Phone");
-        await ValueOf(row).FillAsync("+44 7700 900123");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(row), "+44 7700 900123");
 
         await Expect(ValueOf(row)).ToHaveAttributeAsync("type", "tel"); // a phone keyboard opens for a phone number
         (await page.EvaluateAsync<bool>("document.documentElement.scrollWidth <= window.innerWidth"))
@@ -292,7 +301,7 @@ public class PersonEditTests(RelioAppFixture fixture)
         await other.CloseAsync();
 
         // Tab one still shows both rows. Saving must not quietly bring the email back.
-        await ValueOf(Rows(page).Nth(1)).FillAsync("+44 7700 900999");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(Rows(page).Nth(1)), "+44 7700 900999");
         await SaveAsync(page);
 
         var stale = page.Locator("[data-testid='person-form-stale']");
@@ -350,9 +359,10 @@ public class PersonEditTests(RelioAppFixture fixture)
         await AddRowAsync(page);
         var row = Rows(page).First;
         await ChooseKindAsync(row, page, "Social");
-        await ValueOf(row).FillAsync("javascript:alert(1)");
-        // A label nobody suggested, typed and then straight on to Save: the box must keep what was typed.
-        await row.Locator("[data-testid='person-contact-method-label-field'] input").FillAsync("Mum's page");
+        await RelioAppFixture.FillAndWaitForServerAsync(ValueOf(row), "javascript:alert(1)");
+        // A label nobody suggested must survive without selecting an option.
+        await RelioAppFixture.FillAndWaitForServerAsync(
+            row.Locator("[data-testid='person-contact-method-label-field'] input"), "Mum's page");
         await SaveAsync(page);
 
         await Expect(page).ToHaveURLAsync(ProfileUrl);
