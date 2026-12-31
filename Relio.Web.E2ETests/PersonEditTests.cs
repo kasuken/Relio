@@ -60,6 +60,11 @@ public class PersonEditTests(RelioAppFixture fixture)
     {
         await row.Locator("[data-testid='person-contact-method-kind-field'] .mud-input-control").ClickAsync();
         await page.GetByRole(AriaRole.Option, new() { Name = kind, Exact = true }).ClickAsync();
+
+        if (kind == "Phone")
+        {
+            await Expect(ValueOf(row)).ToHaveAttributeAsync("type", "tel");
+        }
     }
 
     /// <summary>Types a label and picks the suggestion, the way a person would.</summary>
@@ -73,7 +78,7 @@ public class PersonEditTests(RelioAppFixture fixture)
     {
         var field = TagField(page);
         await field.ClickAsync();
-        await field.PressSequentiallyAsync(name, new() { Delay = 25 });
+        await field.PressSequentiallyAsync(name, new() { Delay = 150 });
     }
 
     private static async Task CreateTagByTypingAsync(IPage page, string name)
